@@ -13,12 +13,13 @@ from pathlib import Path
 
 READ_ACTIONS = frozenset({'status', 'dialogs', 'contacts', 'history', 'search', 'messages'})
 SAVED_TEXT_ACTION = 'send-saved-text'
+PEER_TEXT_ACTION = 'send-peer-text'
 OPTIONAL_ACTIONS = frozenset({'public-search', 'send-saved-file', 'download-saved-file', 'read-photo',
                               'read-profiles', 'read-avatars', 'read-attachments',
                               'read-polls', 'create-polls', 'close-own-polls',
                               'read-owned-bots', 'edit-owned-bot-profile', 'create-owned-bot',
-                              'notify-owner-via-bot'})
-ACTIONS = READ_ACTIONS | {SAVED_TEXT_ACTION} | OPTIONAL_ACTIONS
+                              'notify-owner-via-bot', 'send-peer-file'})
+ACTIONS = READ_ACTIONS | {SAVED_TEXT_ACTION, PEER_TEXT_ACTION} | OPTIONAL_ACTIONS
 
 
 class AccessDenied(PermissionError):
@@ -221,7 +222,7 @@ def main():
               'saved-download': 'download-saved-file', 'profiles': 'read-profiles', 'avatars': 'read-avatars',
               'attachments': 'read-attachments', 'poll-read': 'read-polls',
               'poll-create': 'create-polls', 'poll-close': 'close-own-polls', 'bot-read': 'read-owned-bots',
-              'bot-create': 'create-owned-bot'}
+              'bot-create': 'create-owned-bot', 'peer-text': PEER_TEXT_ACTION, 'peer-file': 'send-peer-file'}
     for scope in scopes:
         for operation in ('grant', 'revoke'):
             sub.add_parser(operation + '-' + scope).add_argument('agent')
@@ -332,6 +333,7 @@ def main():
             'all_chats': row.get('all_chats', False), 'chat_count': len(row.get('chat_ids', [])),
             'all_contacts': row.get('all_contacts', False), 'contact_count': len(row.get('contact_ids', [])),
             'send_saved_text': SAVED_TEXT_ACTION in row.get('actions', []),
+            'send_peer_text': PEER_TEXT_ACTION in row.get('actions', []),
             'poll_write_saved': row.get('poll_write_saved', False),
             'poll_write_all_chats': row.get('poll_write_all_chats', False),
             'poll_write_chat_count': len(row.get('poll_write_chat_ids', [])),
@@ -367,6 +369,8 @@ def main():
         if args.action in ('grant-' + scope, 'revoke-' + scope):
             if args.agent not in data['agents']:
                 parser.error('Unknown agent')
+            if permission in (PEER_TEXT_ACTION, 'send-peer-file') and args.agent != 'dot':
+                parser.error('Peer sends can only be granted to the fixed dot profile')
             actions = set(data['agents'][args.agent]['actions'])
             if args.action.startswith('grant-'):
                 actions.add(permission)

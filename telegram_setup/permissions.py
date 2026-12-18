@@ -23,6 +23,19 @@ CAPABILITIES = {
                   ("send_message", "reply_to_message")),
     "send-files": ("Загрузка и отправка файлов", "Документы, картинки, альбомы, аудио, видео, стикеры и GIF.",
                    ("send_file", "send_album", "send_voice", "upload_file", "send_sticker", "send_gif")),
+    "saved-video": ("Видео в Избранное", "Подготовленный MP4 и ответ с кратким описанием.",
+                    ("send_saved_video", "get_saved_delivery")),
+    "bot-buttons": ("Кнопки и встроенные запросы ботов", "Локальные действия от имени аккаунта.",
+                    ("list_bot_buttons", "act_bot_button", "query_inline_button", "send_inline_bot_result",
+                     "get_bot_button_operation")),
+    "stickers": ("Стикеры", "Просмотр набора, подготовка и отправка выбранного стикера.",
+                 ("list_sticker_pack", "resolve_sticker_target", "preview_pack_sticker",
+                  "prepare_bot_sticker", "send_pack_sticker", "send_bot_sticker",
+                  "get_bot_sticker_receipt", "cancel_sticker_preparation")),
+    "stories": ("Истории", "Подготовка, выбор аудитории и публикация истории.",
+                ("can_send_story", "prepare_story", "send_story", "get_story_operation")),
+    "agent-peer-file": ("Файл в выбранный чат через Dot", "Требует права агента и выбранного режима подтверждения для конкретного получателя.",
+                        ("agent_send_peer_file", "agent_get_peer_file_approval", "agent_get_peer_file_receipt")),
     "saved-files": ("Scoped-файлы в Избранном", "Только временные файлы с ACL агента и проверкой скачиванием обратно.",
                     ("send_staged_saved_file", "download_saved_attachment")),
     "forward": ("Пересылка сообщений", "Пересылать выбранные сообщения в согласованный чат.",
@@ -37,6 +50,11 @@ CAPABILITIES = {
                   "add_chat_to_folder", "remove_chat_from_folder", "delete_folder", "reorder_folders")),
     "read-photo": ("Выбранные фото для удалённых агентов", "Только точные chat_id/message_id, отдельно разрешённые каждому агенту.",
                    ("download_scoped_photo",)),
+    "agent-voice": ("Голосовые Dot", "Расшифровка силами Telegram по запросу.",
+                    ("agent_transcribe_telegram_voice", "agent_get_telegram_voice_transcript")),
+    "agent-peer-text": ("Текст в выбранный чат через Dot", "Отправка с отдельным правом профиля.",
+                        ("agent_send_peer_text", "agent_get_approved_text_receipt", "agent_get_peer_text_approval",
+                         "agent_send_first_messages")),
     "agent-profiles": ("Карточки и аватарки для удалённых агентов", "Чтение профилей и доступных аватарок в разрешённой области агента, без изменения профиля.",
                        ("read_agent_peer_profile", "list_agent_avatars", "download_agent_avatar")),
     "agent-attachments": ("Вложения для удалённых агентов", "Байты выбранного сообщения в разрешённом чате: документы и фото, без отправок.",
@@ -64,6 +82,8 @@ ENGINES = {
     "groq": "Groq: аудио передаётся сервису Groq; нужны свой ключ и доступная квота, возможна оплата.",
     "openai": "OpenAI-совместимый endpoint: аудио передаётся на настроенный адрес; нужен отдельный выбор сервиса/URL и при необходимости ключ.",
 }
+PEER_TEXT_BACKEND_TOOLS = ('agent_send_peer_text', 'agent_get_approved_text_receipt', 'agent_get_peer_text_approval',
+                           'agent_send_first_messages')
 LEGACY = {"read-only": ["read"], "send-text": ["read", "send-text"],
           "send-files": ["read", "send-text", "send-files"]}
 PRESETS = {"read-only": ["read"], "reader": ["read", "media", "download"],
@@ -81,8 +101,28 @@ def validate_settings(data):
     engine = data.get("transcription_engine")
     if ("transcribe" in enabled and engine not in ENGINES) or ("transcribe" not in enabled and engine is not None):
         raise ValueError("Для расшифровки выберите один способ распознавания.")
-    return {"schema_version": 1, "enabled": [x for x in CAPABILITIES if x in enabled],
-            "transcription_engine": engine}
+    result = {"schema_version": 1, "enabled": [x for x in CAPABILITIES if x in enabled],
+              "transcription_engine": engine}
+    if "peer_text_authorization" in data:
+        mode = data["peer_text_authorization"]
+        if mode not in ("operator", "owner-delegated"):
+            raise ValueError("Invalid peer text authorization mode")
+        result["peer_text_authorization"] = mode
+    if "peer_file_authorization" in data:
+        mode = data["peer_file_authorization"]
+        if mode not in ("operator", "owner-delegated"):
+            raise ValueError("Invalid peer file authorization mode")
+        if mode == "owner-delegated" and "agent-peer-file" not in enabled:
+            raise ValueError("Delegated peer files require explicit agent-peer-file capability")
+        result["peer_file_authorization"] = mode
+    if "peer_file_grants" in data:
+        grants = data["peer_file_grants"]
+        if (type(grants) is not list
+                or any(type(agent) is not str or agent != "dot" for agent in grants)
+                or len(grants) != len(set(grants))):
+            raise ValueError("Invalid trusted per-agent peer file grants")
+        result["peer_file_grants"] = list(grants)
+    return result
 
 
 def load_settings():
@@ -123,13 +163,24 @@ def native_telegram_transcription_enabled():
     return value == '1'
 
 
+def peer_text_backend_enabled():
+    """Opt in to the approval-bound backend only, with no generic send grant."""
+    value = os.environ.get('AGENT_TELEGRAM_PEER_TEXT', '0')
+    if value not in ('0', '1'):
+        raise ValueError('Invalid Telegram peer text feature flag')
+    return value == '1'
+
+
 def exposed_tools(data):
     enabled = set(validate_settings(data)["enabled"])
     extras = {tool for name in enabled for tool in CAPABILITIES[name][2]}
-    if native_telegram_transcription_enabled():
+    if native_telegram_transcription_enabled() or "agent-voice" in enabled:
         extras.update(('agent_transcribe_telegram_voice', 'agent_get_telegram_voice_transcript'))
+    if peer_text_backend_enabled() or "agent-peer-text" in enabled:
+        extras.update(PEER_TEXT_BACKEND_TOOLS)
     optional_reads = {"media": CAPABILITIES["media"][2], "transcribe": ("transcribe_voice",),
                       "download": ("preview_custom_emoji",),
+                      "agent-peer-file": ("agent_get_peer_file_approval", "agent_get_peer_file_receipt"),
                       "saved-files": ("download_saved_attachment",),
                       "read-photo": ("download_scoped_photo",),
                       "agent-profiles": CAPABILITIES["agent-profiles"][2],
@@ -157,10 +208,16 @@ def choose_interactively(input_fn=None):
     for number, name in enumerate(optional, 1):
         title, detail, _ = CAPABILITIES[name]
         print(f"{number}. {title}. {detail}")
-    print("Введите номера через запятую; 0 — только чтение. Пустой ввод ничего не выбирает.")
+    print("Рекомендуемый профиль personal добавляет просмотр и скачивание, отправку текста и файлов, "
+          "видео в Избранное, стикеры, кнопки ботов, истории и расшифровку.")
+    print("Введите personal, номера через запятую или 0 для чтения. Пустой ввод ничего не выбирает.")
     while True:
         raw = ask("Ваш выбор: ").strip()
         parts = [x.strip() for x in raw.split(",")]
+        if raw.lower() == "personal":
+            from .personal import LOCAL
+            enabled = sorted(LOCAL['personal'])
+            break
         if raw == "0":
             enabled = ["read"]
             break

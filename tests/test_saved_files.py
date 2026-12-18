@@ -180,7 +180,8 @@ class FileTests(RegistryFixture, unittest.IsolatedAsyncioTestCase):
                                 enable_saved_text=True, enable_search=True,
                                 file_store=self.store, receipt_dir=self.root / 'gateway-receipts')
         catalog = {t.name: t for t in await server.list_tools()}
-        self.assertEqual(len(catalog), 14)
+        self.assertEqual(len(catalog), 15)
+        self.assertIn('read_attachment_chunk', catalog)
         tool = catalog['stage_file']; self.assertEqual(tool.meta['openai/fileParams'], ['file'])
         schema = tool.inputSchema['$defs']['OpenAIFile']
         self.assertEqual(set(schema['properties']), {'download_url', 'file_id', 'file_name', 'mime_type'})

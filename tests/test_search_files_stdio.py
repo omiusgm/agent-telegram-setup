@@ -31,7 +31,8 @@ class SearchFilesStdioTests(RegistryFixture, unittest.IsolatedAsyncioTestCase):
                 async with ClientSession(reader, writer) as session:
                     await session.initialize()
                     tools = {t.name: t for t in (await session.list_tools()).tools}
-                    self.assertEqual(len(tools), 14)
+                    self.assertEqual(len(tools), 15)
+                    self.assertIn('read_attachment_chunk', tools)
                     self.assertEqual(tools['stage_file'].meta['openai/fileParams'], ['file'])
                     self.assertIn('resource_uri', tools['download_saved_file'].outputSchema['properties'])
                     searched = text_payload(await session.call_tool('search_allowed_messages', {'query': 'fixture'}))
