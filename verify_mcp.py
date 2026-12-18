@@ -80,8 +80,14 @@ async def main():
     cases += [(name, value) for name, value in PRESETS.items() if name != "read-only"]
     cases += [("all-selected", list(CAPABILITIES))]
     for label, enabled in cases:
-        await verify(selection={"schema_version": 1, "enabled": enabled,
-                                "transcription_engine": "telegram" if "transcribe" in enabled else None}, label=label)
+        selection = {"schema_version": 1, "enabled": enabled,
+                     "transcription_engine": "telegram" if "transcribe" in enabled else None}
+        # Isolated synthetic home. No root-managed approval directory is created.
+        for key, field in (("agent-peer-file", "peer_file_authorization"),
+                           ("agent-peer-text", "peer_text_authorization")):
+            if key in enabled:
+                selection[field] = "owner-delegated"
+        await verify(selection=selection, label=label)
 
 
 if __name__ == "__main__":
