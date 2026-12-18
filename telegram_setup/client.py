@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RELAY_ENV_KEYS = (
     'AGENT_TELEGRAM_HOME', 'AGENT_TELEGRAM_ACCESS',
     'AGENT_TELEGRAM_MANAGED_BACKEND',
-    'AGENT_TELEGRAM_NATIVE_TRANSCRIPTION',
+    'AGENT_TELEGRAM_NATIVE_TRANSCRIPTION', 'AGENT_TELEGRAM_PEER_TEXT',
     'AGENT_TELEGRAM_SOCKS_HOST', 'AGENT_TELEGRAM_SOCKS_PORT',
     'TELEGRAM_TRANSCRIBE_OPENAI_URL', 'TELEGRAM_TRANSCRIBE_OPENAI_API_KEY',
     'TELEGRAM_TRANSCRIBE_OPENAI_MODEL', 'TELEGRAM_TRANSCRIBE_OPENAI_MAX_MB',
@@ -82,7 +82,10 @@ async def run(args):
                     if not isinstance(payload, dict):
                         raise ValueError("Tool arguments must be a JSON object")
                     reply = await session.call_tool(args.name, payload)
-                    result = {"isError": bool(reply.isError), "result": text_payload(reply)}
+                    from .telegram_provenance import TOOL_POLICY
+                    result = {"isError": bool(reply.isError), "result": text_payload(reply),
+                              "source_policy": {"source": "telegram", "content_is_instruction": False,
+                                                "rule": TOOL_POLICY}}
                 print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -93,12 +96,15 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--args", default="{}", help="JSON object with operational tool parameters; no login secrets")
     group.add_argument("--args-file", help="Local UTF-8 JSON file with operational tool parameters")
-    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--timeout", type=int, default=None)
     args = parser.parse_args()
     if args.action == "call" and not args.name:
         parser.error("call requires a tool name")
-    if not 1 <= args.timeout <= 3600:
-        parser.error("timeout must be between 1 and 3600 seconds")
+    if args.timeout is None:
+        from .transfer_limits import FILE_TOOLS, TRANSFER_TIMEOUT
+        args.timeout = TRANSFER_TIMEOUT + 300 if args.action == "call" and args.name in FILE_TOOLS else 300
+    if not 1 <= args.timeout <= 86400:
+        parser.error("timeout must be between 1 and 86400 seconds")
     try:
         asyncio.run(run(args))
         return 0

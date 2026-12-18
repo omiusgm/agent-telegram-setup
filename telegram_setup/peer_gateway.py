@@ -1,4 +1,5 @@
 """Agent-facing profile cards and actual avatar ImageContent, without write tools."""
+import asyncio
 import base64
 import hashlib
 import json
@@ -53,7 +54,11 @@ class PeerGateway:
     async def call(self,agent,action,name,peer,**args):
         deny_sensitive_peer(peer)
         peer_policy(self.api.registry,agent,action,peer)
-        async with self.api.lock:
+        if name == 'download_agent_attachment':
+            lock = self.api.__dict__.setdefault('_attachment_lock', asyncio.Lock())
+        else:
+            lock = self.api.lock
+        async with lock:
             peer_policy(self.api.registry,agent,action,peer)
             available=getattr(self.api.upstream,'available_tools',None)
             if available is not None and name not in available:raise ToolError('peer_backend_not_enabled')

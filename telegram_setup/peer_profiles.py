@@ -11,6 +11,8 @@ from telethon.tl.custom.file import File
 from .agents import AccessDenied, check_action
 from .photos import image_preview
 from .saved_files import BoundedBytesIO
+from .file_transport import BUFFER_BYTES, DiskBuffer
+from .transfer_limits import TRANSFER_TIMEOUT
 
 
 def peer_policy(registry, agent, action, peer=None):
@@ -121,9 +123,9 @@ class PeerBackend:
         source_id = photo.id
         for attempt in range(2):
             size = File(photo).size
-            if type(size) is not int or not 1 <= size <= self.store.maximum:
+            if type(size) is not int or not 1 <= size <= min(self.store.maximum, BUFFER_BYTES):
                 raise ValueError('avatar_size_unavailable_or_exceeded')
-            target = BoundedBytesIO(self.store.maximum)
+            target = BoundedBytesIO(min(self.store.maximum, BUFFER_BYTES))
             def progress(received, total):
                 if received > size or total > size: raise ValueError('avatar_size_exceeded')
             try:
@@ -166,30 +168,34 @@ class PeerBackend:
         _,size,mime,photo=identity
         if size>self.store.maximum:raise ValueError('attachment_size_exceeded')
         for attempt in range(2):
-            target=BoundedBytesIO(self.store.maximum)
+            target = DiskBuffer(size, self.store.folder) if size > BUFFER_BYTES else BoundedBytesIO(size)
             def progress(received,total):
-                if received>size or total>size:raise ValueError('attachment_size_exceeded')
+                if received > size or (total and total > size):raise ValueError('attachment_size_exceeded')
             try:
-                await asyncio.wait_for(self.client.download_media(message,file=target,progress_callback=progress),35)
+                await asyncio.wait_for(self.client.download_media(message,file=target,progress_callback=progress), TRANSFER_TIMEOUT if size > BUFFER_BYTES else 35)
                 break
-            except Exception as exc:
+            except BaseException as exc:
+                target.close()
                 if type(exc).__name__ not in ('FileReferenceExpiredError','FileReferenceInvalidError') or attempt:raise
                 peer_policy(self.registry,agent,'read-attachments',numeric)
                 message=await asyncio.wait_for(self.client.get_messages(entity,ids=message_id),20)
                 if self.attachment_identity(message,numeric,message_id)!=identity:raise ValueError('attachment_source_changed') from None
-        data=target.getvalue()
-        if len(data)!=size:raise ValueError('attachment_partial_read')
-        if mime in ('image/jpeg','image/png','image/webp'):image_preview(data,mime)
-        if mime=='application/pdf' and not data.startswith(b'%PDF-'):raise ValueError('attachment_pdf_header_invalid')
-        peer_policy(self.registry,agent,'read-attachments',numeric)
-        current=await asyncio.wait_for(self.client.get_messages(entity,ids=message_id),20)
-        if self.attachment_identity(current,numeric,message_id)!=identity:raise ValueError('attachment_source_changed')
-        name='photo.jpg' if photo else getattr(message.file,'name',None) or 'attachment.bin'
-        name=re.sub(r'[/\\\x00-\x1f\x7f]','_',name)[:120]
-        if name in ('.','..'):name='attachment.bin'
-        result=self.store.put(agent,data,name,mime,kind='read-attachment',chat_id=numeric,message_id=message_id)
-        peer_policy(self.registry,agent,'read-attachments',numeric)
-        return dict(result,peer_id=numeric,downloaded_to_server=True,verified_original_sha=True)
+        try:
+            data=target.getvalue()
+            if len(data)!=size:raise ValueError('attachment_partial_read')
+            if size <= BUFFER_BYTES and mime in ('image/jpeg','image/png','image/webp'):image_preview(data,mime)
+            if mime=='application/pdf' and not data.startswith(b'%PDF-'):raise ValueError('attachment_pdf_header_invalid')
+            peer_policy(self.registry,agent,'read-attachments',numeric)
+            current=await asyncio.wait_for(self.client.get_messages(entity,ids=message_id),20)
+            if self.attachment_identity(current,numeric,message_id)!=identity:raise ValueError('attachment_source_changed')
+            name='photo.jpg' if photo else getattr(message.file,'name',None) or 'attachment.bin'
+            name=re.sub(r'[/\\\x00-\x1f\x7f]','_',name)[:120]
+            if name in ('.','..'):name='attachment.bin'
+            result=await asyncio.to_thread(self.store.put,agent,data,name,mime,kind='read-attachment',chat_id=numeric,message_id=message_id)
+            peer_policy(self.registry,agent,'read-attachments',numeric)
+            return dict(result,peer_id=numeric,downloaded_to_server=True,verified_original_sha=True)
+        finally:
+            target.close()
 
 
 def register_peer_profiles(runtime):
@@ -206,7 +212,7 @@ def register_peer_profiles(runtime):
             key=account or '';remaining=cooldown.get(key,0)-time.monotonic()
             if remaining>0:return {'error':'telegram_cooldown','retry_after_seconds':int(remaining)+1}
             try:
-                return await asyncio.wait_for(getattr(PeerBackend(runtime.get_client(account),registry,store),method)(agent,peer,*args),50)
+                return await asyncio.wait_for(getattr(PeerBackend(runtime.get_client(account),registry,store),method)(agent,peer,*args),TRANSFER_TIMEOUT if method == 'attachment' else 50)
             except Exception as exc:
                 wait=getattr(exc,'seconds',None)
                 if type(wait) is int and wait>0:

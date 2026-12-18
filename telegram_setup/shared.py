@@ -18,6 +18,9 @@ MAX_LINE_BYTES = 4 * 1024**2
 
 def should_keep_alive(settings):
     """An explicit permission change permits idle shutdown and a clean restart."""
+    from .saved_video import active
+    if active:
+        return True
     from .owned_inventory import has_pending_inventory
     from .permissions import load_settings, native_telegram_transcription_enabled
     try:
@@ -25,7 +28,7 @@ def should_keep_alive(settings):
             return False
         if has_pending_inventory():
             return True
-        if native_telegram_transcription_enabled():
+        if native_telegram_transcription_enabled() or "agent-voice" in settings["enabled"]:
             from .native_transcription import has_pending_native_transcription
             return has_pending_native_transcription()
         return False
@@ -68,8 +71,10 @@ async def serve_socket(mcp, path, *, idle_seconds=IDLE_SECONDS, keep_alive=None)
                 group.start_soon(read)
                 group.start_soon(write)
                 try:
-                    await mcp._mcp_server.run(reader, writer,
-                        mcp._mcp_server.create_initialization_options())
+                    from .action_audit import peer_scope
+                    with peer_scope(stream):
+                        await mcp._mcp_server.run(reader, writer,
+                            mcp._mcp_server.create_initialization_options())
                 finally:
                     group.cancel_scope.cancel()
         except Exception as exc:

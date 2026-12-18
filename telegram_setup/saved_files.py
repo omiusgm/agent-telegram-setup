@@ -8,7 +8,8 @@ import re
 from typing import Optional
 
 from .agents import AgentRegistry, check_action
-from .file_transport import MAX_FILE_BYTES, StagedFiles, validate_file_metadata
+from .file_transport import BUFFER_BYTES, DiskBuffer, StagedFiles, validate_file_metadata, digest_of
+from .transfer_limits import upload_limit
 from .saved_text import SendReceipts
 
 SEND_FILE_ACTION = 'send-saved-file'
@@ -54,15 +55,19 @@ class SavedFileBackend:
         file = getattr(message, 'file', None)
         if not file or type(file.size) is not int or not 1 <= file.size <= self.store.maximum:
             raise ValueError('saved_attachment_size_unavailable_or_exceeded')
-        target = BoundedBytesIO(self.store.maximum)
+        target = DiskBuffer(file.size, self.store.folder) if file.size > BUFFER_BYTES else BoundedBytesIO(file.size)
         def progress(received, total):
-            if received > self.store.maximum or total > self.store.maximum:
+            if received > file.size or (total and total > file.size):
                 raise ValueError('saved_attachment_size_exceeded')
-        await self.client.download_media(message, file=target, progress_callback=progress)
-        data = target.getvalue()
-        if len(data) != file.size or len(data) > self.store.maximum:
-            raise ValueError('saved_attachment_size_mismatch')
-        return data
+        try:
+            await self.client.download_media(message, file=target, progress_callback=progress)
+            data = target.getvalue()
+            if len(data) != file.size:
+                raise ValueError('saved_attachment_size_mismatch')
+            return data
+        except BaseException:
+            target.close()
+            raise
 
     @staticmethod
     def verify_message(message, message_id, owner):
@@ -81,42 +86,55 @@ class SavedFileBackend:
         old = self.receipts.existing(key, request_id, digest)
         if old is not None:
             return {k: v for k, v in old.items() if k != 'fingerprint'}
-        meta, data = self.store.load(agent, staging_id, kind='upload')
-        if any(meta[k] != v for k, v in {'file_name': file_name, 'mime_type': mime_type,
-                                        'size': size, 'sha256': sha256}.items()):
-            raise ValueError('staged_file_metadata_mismatch')
-        owner = await self.owner(agent, SEND_FILE_ACTION)
-        path, old = self.receipts.begin(key, request_id, digest)
-        if old is not None:
-            return {k: v for k, v in old.items() if k != 'fingerprint'}
-        receipt = {'request_id': request_id, 'destination': 'saved_messages',
-                   'status': 'uncertain_do_not_retry', 'readback_verified': False,
-                   'sha256': sha256, 'size': size, 'file_name': file_name, 'mime_type': mime_type}
+        if size > 2000 * 1024**2 and size > await upload_limit(self.client):
+            raise ValueError('telegram_account_upload_limit_exceeded')
+        meta, data = await asyncio.to_thread(self.store.upload, agent, staging_id)
         try:
-            self.policy(agent, SEND_FILE_ACTION, owner)
-            source = io.BytesIO(data); source.name = file_name
-            sent = await self.client.send_file(self.self_peer, source, caption=caption,
-                                                force_document=True, parse_mode=None, mime_type=mime_type)
-            if not sent or type(sent.id) is not int or sent.id <= 0:
-                raise ValueError('sent_message_id_unavailable')
-            receipt['message_id'] = sent.id
-            self.policy(agent, SEND_FILE_ACTION, owner)
-            message = await self.client.get_messages(self.self_peer, ids=sent.id)
-            self.verify_message(message, sent.id, owner)
-            returned = await self.download_bytes(message)
-            self.policy(agent, SEND_FILE_ACTION, owner)
-            if (len(returned) != size or hashlib.sha256(returned).hexdigest() != sha256
-                    or message.file.name != file_name or message.file.mime_type != mime_type
-                    or (getattr(message, 'message', None) or '') != caption):
-                raise ValueError('saved_download_back_mismatch')
-            staged = self.store.put(agent, returned, file_name, mime_type, kind='download', message_id=sent.id)
-            receipt.update(status='delivered_verified', readback_verified=True,
-                           download_staging_id=staged['staging_id'], expires_at=staged['expires_at'])
-        except Exception as exc:
-            seconds = getattr(exc, 'seconds', None)
-            if type(seconds) is int and seconds > 0:
-                receipt['retry_after_seconds'] = seconds
-            # A send may already have happened. Never retry automatically.
+            if any(meta[k] != v for k, v in {'file_name': file_name, 'mime_type': mime_type,
+                                            'size': size, 'sha256': sha256}.items()):
+                raise ValueError('staged_file_metadata_mismatch')
+            owner = await self.owner(agent, SEND_FILE_ACTION)
+            path, old = self.receipts.begin(key, request_id, digest)
+            if old is not None:
+                return {k: v for k, v in old.items() if k != 'fingerprint'}
+            receipt = {'request_id': request_id, 'destination': 'saved_messages',
+                       'status': 'uncertain_do_not_retry', 'readback_verified': False,
+                       'sha256': sha256, 'size': size, 'file_name': file_name, 'mime_type': mime_type}
+            try:
+                self.policy(agent, SEND_FILE_ACTION, owner)
+                source = io.BytesIO(data) if isinstance(data, bytes) else data
+                if isinstance(data, bytes):
+                    source.name = file_name
+                with source:
+                    sent = await self.client.send_file(self.self_peer, source, caption=caption,
+                                                        force_document=True, parse_mode=None, mime_type=mime_type)
+                if not sent or type(sent.id) is not int or sent.id <= 0:
+                    raise ValueError('sent_message_id_unavailable')
+                receipt['message_id'] = sent.id
+                self.policy(agent, SEND_FILE_ACTION, owner)
+                message = await self.client.get_messages(self.self_peer, ids=sent.id)
+                self.verify_message(message, sent.id, owner)
+                returned = await self.download_bytes(message)
+                try:
+                    self.policy(agent, SEND_FILE_ACTION, owner)
+                    if (len(returned) != size or digest_of(returned) != sha256
+                            or message.file.name != file_name or message.file.mime_type != mime_type
+                            or (getattr(message, 'message', None) or '') != caption):
+                        raise ValueError('saved_download_back_mismatch')
+                    staged = await asyncio.to_thread(self.store.put, agent, returned, file_name, mime_type, kind='download', message_id=sent.id)
+                finally:
+                    if not isinstance(returned, bytes):
+                        returned.close()
+                receipt.update(status='delivered_verified', readback_verified=True,
+                               download_staging_id=staged['staging_id'], expires_at=staged['expires_at'])
+            except Exception as exc:
+                seconds = getattr(exc, 'seconds', None)
+                if type(seconds) is int and seconds > 0:
+                    receipt['retry_after_seconds'] = seconds
+                # A send may already have happened. Never retry automatically.
+        finally:
+            if not isinstance(data, bytes):
+                data.close()
         self.receipts.finish(path, digest, receipt)
         self.policy(agent, SEND_FILE_ACTION, owner)
         return receipt
@@ -128,10 +146,14 @@ class SavedFileBackend:
         message = await self.client.get_messages(self.self_peer, ids=message_id)
         self.verify_message(message, message_id, owner)
         data = await self.download_bytes(message)
-        self.policy(agent, DOWNLOAD_FILE_ACTION, owner)
-        staged = self.store.put(agent, data, message.file.name or 'attachment.bin',
-                                message.file.mime_type or 'application/octet-stream',
-                                kind='download', message_id=message_id)
+        try:
+            self.policy(agent, DOWNLOAD_FILE_ACTION, owner)
+            staged = await asyncio.to_thread(self.store.put, agent, data, message.file.name or 'attachment.bin',
+                                    message.file.mime_type or 'application/octet-stream',
+                                    kind='download', message_id=message_id)
+        finally:
+            if not isinstance(data, bytes):
+                data.close()
         return dict(staged, destination='saved_messages', telegram_download_verified=True,
                     dot_file_received_verified=False)
 

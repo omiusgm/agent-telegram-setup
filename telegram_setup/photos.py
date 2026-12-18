@@ -10,7 +10,7 @@ from typing import Optional
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .agents import AccessDenied, check_photo
-from .file_transport import StagedFiles
+from .file_transport import StagedFiles, BUFFER_BYTES
 from .saved_files import BoundedBytesIO
 
 IMAGE_MIMES = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'WEBP': 'image/webp'}
@@ -82,10 +82,10 @@ class PhotoBackend:
         self.policy(agent, chat_id, message_id)
         identity = self.identity(message, chat_id, message_id)
         kind, _, mime, size = identity
-        if size > self.store.maximum:
+        if size > min(self.store.maximum, BUFFER_BYTES):
             raise ValueError('photo_size_exceeded')
         for attempt in range(2):
-            target = BoundedBytesIO(self.store.maximum)
+            target = BoundedBytesIO(min(self.store.maximum, BUFFER_BYTES))
             def progress(received, total):
                 if received > size or total > size:
                     raise ValueError('photo_size_exceeded')
