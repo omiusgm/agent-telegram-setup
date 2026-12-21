@@ -25,6 +25,7 @@ from telegram_setup.server import prepare
 
 async def check_upstream(root):
     """Exercise the pinned get-size checks, progress callback and final rename."""
+    root=root.resolve(strict=True)
     os.environ['AGENT_TELEGRAM_HOME'] = str(root)
     os.environ.pop('AGENT_TELEGRAM_ACCESS',None)
     from telegram_setup.permissions import save_settings

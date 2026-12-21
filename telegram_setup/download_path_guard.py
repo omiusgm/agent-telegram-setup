@@ -81,7 +81,18 @@ def install_download_path_guard(mcp, *, files_root):
     @wraps(original)
     async def guarded(*args, **kwargs):
         bound = signature.bind(*args, **kwargs)
-        validate_download_path(bound.arguments.get("file_path"), files_root=root)
+        raw = bound.arguments.get("file_path")
+        validate_download_path(raw, files_root=root)
+        if os.name == "nt" and raw and "~" in raw:
+            supplied = Path(raw)
+            if supplied.is_absolute() and "~" in str(supplied.parent) and "~" not in supplied.name:
+                from .platform_io import ensure_local
+                parent = ensure_local(supplied.parent)
+                if parent.is_relative_to(root) and "~" not in str(parent):
+                    # Only expand the OS-provided directory. User filenames still go
+                    # through all the vendor checks, including the wildcard policy.
+                    bound.arguments["file_path"] = str(parent / supplied.name)
+                    return await original(*bound.args, **bound.kwargs)
         return await original(*args, **kwargs)
 
     guarded._telegram_download_path_guard = True

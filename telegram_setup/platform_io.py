@@ -137,7 +137,9 @@ if WINDOWS:
                     raise PermissionError("reparse points are not allowed in the private folder")
             except FileNotFoundError:
                 continue
-        return path
+        # TEMP can be a DOS 8.3 path (for example a shortened user directory).
+        # Expand existing path components before the vendor validates filenames.
+        return path.resolve(strict=False) if "~" in str(path) else path
 
     def ensure_private_root(path):
         """Create the account root with a protected ACL. Refuse foreign or redirected paths."""
@@ -288,7 +290,7 @@ def make_directory(path, *, parents=True, exist_ok=True):
     if not WINDOWS:
         path.mkdir(mode=0o700, parents=parents, exist_ok=exist_ok)
         return path
-    ensure_local(path)
+    path = ensure_local(path)
     if parents and not path.parent.exists():
         make_directory(path.parent)
     try:
@@ -299,7 +301,7 @@ def make_directory(path, *, parents=True, exist_ok=True):
                 raise FileExistsError(errno.EEXIST, "already exists") from None
             raise
     private_path(path, directory=True)
-    return path
+    return path.resolve(strict=True)
 
 
 def temporary_file(*, prefix, dir):
