@@ -26,7 +26,7 @@
   "telegram_setup/file_transport.py": "e23f18a99358c5e3cdedb6e0afd966cbb9fb9ecee75521a57dc85a24d8a296ec",
   "telegram_setup/gateway.py": "463668bfdcb3c7b93361c6b2777ff28337345ce972caebe789338918f9381847",
   "telegram_setup/history_pages.py": "c5214bfdc671c08b1b2a92c1f80971cafa10d8ca8e0e0c1c56c26fe6298c9556",
-  "telegram_setup/inspection_worker.py": "27041029cf00cc4382fefd00e9757b8649e8a809a3a2a763cd6892e9b18c6c30",
+  "telegram_setup/inspection_worker.py": "ead769e79332dfb1307acbb00c74b21acb2e85da5ee851a9cb9b3ed76d170ffc",
   "telegram_setup/login.py": "e015e988016e1ffa622733a2449dc20cd1e043d4836194d56b529a5a25048f42",
   "telegram_setup/message_deletion.py": "230b6d4d58b5cadb4914ae80e62806bbb744e366eebdf6669b4e2d47958c3dbe",
   "telegram_setup/message_deletion_mcp.py": "9caca1758aa125a62d1c6ff5399a918b4ebf9e638652c91599c949f269bdaed0",
@@ -93,6 +93,6 @@
   "tests/offline_shared.py": "fad5b900b84b035bdeb706fb591c598a530b98d4050a5b2723b688ebaf1b07ff",
   "verify_mcp.py": "3dfcccceb1ddd26c6124686dcd3c028577699710cf3403d46110ec7f74cbf2d3",
   "windows/dependencies.json": "6a19cfbb0982af1e9d2af72da28216798fb6ca08c6a5f691f455383b4fe20761",
-  "windows_check.py": "2e6953f904ca43591a368df4e0c976d8eb54e2f6a19e909ac356bb7e24fb4a79",
+  "windows_check.py": "5c68197111c4661f21c03c08082515054f992197774a37788c1623248c70d4e7",
   "windows_entry.py": "e87589ea5bdb52cfd28e53819186804c80907d532b9d1a823c3cb97c4b55c366"
 }

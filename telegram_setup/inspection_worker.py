@@ -1,4 +1,5 @@
 """Fixed parser entrypoint. No downloaded code, shell, OCR, external commands/URLs."""
+
 import json
 import math
 import os
@@ -9,12 +10,12 @@ import sys
 def windows_limits(memory):
     import win32api
     import win32job
-    job = win32job.CreateJobObject(None, None)
+
+    job = win32job.CreateJobObject(None, "")
     code = win32job.JobObjectExtendedLimitInformation
     policy = win32job.QueryInformationJobObject(job, code)
     limits = policy["BasicLimitInformation"]
-    limits["LimitFlags"] = (win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY |
-                            win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS)
+    limits["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY | win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
     limits["ActiveProcessLimit"] = 1
     policy["ProcessMemoryLimit"] = int(memory)
     win32job.SetInformationJobObject(job, code, policy)
@@ -33,6 +34,7 @@ def main():
         _job = windows_limits(memory)
     else:
         import resource
+
         if sys.platform.startswith("linux"):
             resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         # macOS RSS is supervised by the parent; RLIMIT_AS is unreliable there.
@@ -48,6 +50,7 @@ def main():
             raise ValueError("input cap")
         if kind == "pdf":
             from pypdf import PdfReader
+
             reader = PdfReader(source, strict=True)
             if reader.is_encrypted:
                 raise ValueError("encrypted PDF")
@@ -78,10 +81,11 @@ def main():
             prefix = f"PDF: inspected {visited} of {count} pages. "
             if clipped:
                 prefix += "TRUNCATED by page/text limits. "
-            result = {"kind": kind, "text": (prefix + "\n" + body)[:limits["max_text_chars"]]}
+            result = {"kind": kind, "text": (prefix + "\n" + body)[: limits["max_text_chars"]]}
         elif kind == "image":
             import warnings
             from PIL import Image
+
             Image.MAX_IMAGE_PIXELS = limits["max_image_pixels"]
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(source) as image:
@@ -109,7 +113,7 @@ def main():
             cap = limits["max_text_chars"]
             if len(text) > cap:
                 notice = "\n[TRUNCATED by text limit]"
-                text = text[:max(0, cap-len(notice))] + notice[:cap]
+                text = text[: max(0, cap - len(notice))] + notice[:cap]
             result = {"kind": kind, "text": text}
         else:
             raise ValueError("unsupported kind")

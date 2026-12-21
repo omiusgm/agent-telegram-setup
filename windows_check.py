@@ -153,6 +153,36 @@ def check_wizard(home):
     print("Local setup, private input, selection and permission persistence passed.", flush=True)
 
 
+async def check_attachments(base):
+    import qrcode
+    from pypdf import PdfWriter
+    from telegram_setup.bounded_inspection import Limits, run_worker
+
+    limits = Limits(worker_seconds=45)
+    for kind in ("image", "text", "pdf"):
+        folder = host.make_directory(base / ("Просмотр " + kind))
+        raw = folder / "input.bin"
+        if kind == "image":
+            # This code only encodes text from the fixture, never a Telegram login.
+            qrcode.make("synthetic-attachment-only").save(raw, format="PNG")
+        if kind == "text":
+            raw.write_text("Текст для проверки", encoding="utf-8")
+        if kind == "pdf":
+            doc = PdfWriter()
+            doc.add_blank_page(width=320, height=240)
+            with raw.open("wb") as stream:
+                doc.write(stream)
+        result = await run_worker(folder, kind, limits)
+        assert result["kind"] == kind
+        if kind == "image":
+            assert result["data"][:2] == bytes((255, 216)) and result["format"] == "jpeg"
+        elif kind == "text":
+            assert result["text"] == "Текст для проверки"
+        else:
+            assert "1 of 1" in result["text"]
+    print("Windows preview checks passed for QR graphics, UTF-8 text and PDF.", flush=True)
+
+
 def check_codex(home):
     from telegram_setup.windows_runtime import register_codex
     import tomllib
@@ -184,6 +214,7 @@ def main():
         os.environ["AGENT_TELEGRAM_HOME"] = str(home)
         check_wizard(home)
         check_codex(home)
+        asyncio.run(check_attachments(base))
         async_home = host.make_directory(base / "Общий сервер")
         try:
             asyncio.run(clients(async_home))

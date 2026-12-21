@@ -81,6 +81,7 @@ def build(output, cache):
                 raise ValueError("Repeated archive member: " + name)
             seen.add(name.casefold())
             info = zipfile.ZipInfo(prefix + name, (2026, 12, 21, 0, 0, 0))
+            info.create_system = 3
             info.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             z.writestr(info, data)
@@ -112,6 +113,7 @@ def build(output, cache):
                 content = original.read(path)
                 assert hashlib.sha256(content).hexdigest() == digest
                 info = zipfile.ZipInfo(path, (2026, 12, 21, 0, 0, 0))
+                info.create_system = 3
                 info.compress_type = zipfile.ZIP_DEFLATED
                 subset.writestr(info, content)
         add("packages/telegram-source.zip", stored.getvalue(), True)

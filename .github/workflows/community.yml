@@ -29,6 +29,28 @@ jobs:
       - name: Fresh Windows installation and offline smoke tests
         shell: cmd
         run: call CHECK.cmd
+      - name: Rebuild and install the offline client in a second Windows profile
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'AgentEzh\TelegramMCP'
+          $python = (Get-Item "$base\runtimes\*\python.exe").FullName
+          $cache = Join-Path $base 'cache'
+          $pythonSpec = (Get-Content -Raw -LiteralPath 'windows\dependencies.json' | ConvertFrom-Json).python
+          $tarball = Join-Path $cache 'python.tar.gz'
+          Invoke-WebRequest -Uri $pythonSpec.url -OutFile $tarball
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tarball).Hash -ne $pythonSpec.sha256) { throw 'Runtime checksum mismatch' }
+          $zip = Join-Path $env:RUNNER_TEMP 'telegram-client.zip'
+          & $python -E -s -B -X utf8 scripts\build_windows.py --cache $cache --out $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $scratch = Join-Path $env:RUNNER_TEMP 'Проверка клиента'
+          & $python -IB -X utf8 -m zipfile -e $zip $scratch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:LOCALAPPDATA = Join-Path $scratch 'Чистый профиль'
+          Set-Location -LiteralPath (Join-Path $scratch 'Telegram-MCP-Windows')
+          & .\runtime\python.exe -IB -X utf8 windows\install.py install --offline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\CHECK.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check portable stdio, all permission profiles and 4 GiB synthetic transfers
         shell: pwsh
         run: |
