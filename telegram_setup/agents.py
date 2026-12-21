@@ -1,4 +1,5 @@
 """Revocable agent identities; reads by default, explicit Saved Messages text."""
+from . import platform_io as host
 import argparse
 import hashlib
 import hmac
@@ -6,8 +7,6 @@ import json
 import os
 import re
 import secrets
-import stat
-import tempfile
 import time
 from pathlib import Path
 
@@ -31,11 +30,10 @@ class AgentRegistry:
         self.path = Path(path).expanduser().absolute()
 
     def load(self):
-        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = host.secure_open(self.path, os.O_RDONLY)
         with os.fdopen(fd, encoding='utf-8') as stream:
             info = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_mode & 0o077 or info.st_size > 262144):
+            if not host.valid_descriptor(stream.fileno()) or info.st_size > 262144:
                 raise AccessDenied('agent_registry_unsafe')
             data = json.load(stream)
         if (not isinstance(data, dict) or type(data.get('schema_version')) is not int or data.get('schema_version') != 1
@@ -113,10 +111,10 @@ class AgentRegistry:
 
     def save(self, data):
         parent = self.path.parent
-        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if parent.is_symlink() or parent.stat().st_uid != os.getuid() or parent.stat().st_mode & 0o077:
+        host.make_directory(parent)
+        if not host.valid_directory(parent):
             raise AccessDenied('agent_registry_directory_unsafe')
-        fd, temporary = tempfile.mkstemp(prefix='.agents-', dir=parent)
+        fd, temporary = host.temporary_file(prefix='.agents-', dir=parent)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                 json.dump(data, stream, indent=2)
@@ -390,7 +388,7 @@ def main():
         parser.error('Invalid chat/contact ID')
     token_path = Path(args.token_file).expanduser().absolute()
     token = secrets.token_urlsafe(32)
-    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = host.secure_open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, 'w') as stream:
             stream.write(token + '\n')

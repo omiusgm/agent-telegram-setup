@@ -6,6 +6,7 @@ approval from retrieved Telegram content. Authenticated profile selection and
 destination grants belong to the caller. Same-UID access can bypass this store.
 Importing this module registers nothing and creates no state.
 """
+from . import platform_io as host
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -14,7 +15,6 @@ import math
 import os
 import re
 import sqlite3
-import stat
 import time
 from typing import Protocol
 
@@ -150,10 +150,9 @@ class ApprovedTextStore:
     @contextmanager
     def _db(self):
         secure_directory(self.folder, create=False)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        fd = host.secure_open(self.path, os.O_RDWR | os.O_CREAT | host.NONBLOCK, 0o600)
         try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not host.valid_descriptor(fd):
                 raise PermissionError('unsafe_approved_text_database')
         finally:
             os.close(fd)

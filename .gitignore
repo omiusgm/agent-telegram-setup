@@ -14,3 +14,7 @@ outputs/
 knowledge-data/
 source-catalogs/
 
+/runtime/
+/packages/
+/.staging-*/
+/.uv-cache/

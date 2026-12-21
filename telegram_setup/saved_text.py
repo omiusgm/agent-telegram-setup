@@ -1,11 +1,10 @@
 """Opt-in MVP write: one plain text to Saved Messages with a durable receipt."""
+from . import platform_io as host
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import stat
-import tempfile
 import time
 
 from .agents import SAVED_TEXT_ACTION
@@ -23,10 +22,10 @@ class SendReceipts:
 
     def existing(self, agent, request_id, fingerprint):
         try:
-            info = self.folder.lstat()
+            self.folder.lstat()
         except FileNotFoundError:
             return None
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        if not host.valid_directory(self.folder):
             raise RuntimeError('unsafe_send_receipt_directory')
         try:
             return self.read(self.path_for(agent, request_id), fingerprint)
@@ -34,10 +33,10 @@ class SendReceipts:
             return None
 
     def read(self, path, fingerprint):
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = host.secure_open(path, os.O_RDONLY)
         with os.fdopen(fd) as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 16384:
+            if not host.valid_descriptor(stream.fileno()) or info.st_size > 16384:
                 raise RuntimeError('unsafe_send_receipt')
             old = json.load(stream)
         if not isinstance(old, dict) or old.get('fingerprint') != fingerprint:
@@ -45,15 +44,14 @@ class SendReceipts:
         return old
 
     def begin(self, agent, request_id, fingerprint):
-        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = self.folder.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        host.make_directory(self.folder)
+        if not host.valid_directory(self.folder):
             raise RuntimeError('unsafe_send_receipt_directory')
         path = self.path_for(agent, request_id)
         value = {'fingerprint': fingerprint, 'status': 'uncertain_do_not_retry',
                  'request_id': request_id, 'destination': 'saved_messages', 'readback_verified': False}
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = host.secure_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             return path, self.read(path, fingerprint)
         with os.fdopen(fd, 'w') as stream:
@@ -63,7 +61,7 @@ class SendReceipts:
         return path, None
 
     def finish(self, path, fingerprint, receipt):
-        fd, temporary = tempfile.mkstemp(prefix='.receipt-', dir=self.folder)
+        fd, temporary = host.temporary_file(prefix='.receipt-', dir=self.folder)
         try:
             with os.fdopen(fd, 'w') as stream:
                 json.dump(dict(receipt, fingerprint=fingerprint), stream)
@@ -74,11 +72,8 @@ class SendReceipts:
             Path(temporary).unlink(missing_ok=True)
 
     def sync_folder(self):
-        fd = os.open(self.folder, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        host.sync_directory(self.folder)
+
 
 
 class SavedTextGateway(ReaderGateway):

@@ -1,4 +1,5 @@
 """Private, durable request claims: never resend an uncertain write."""
+from . import platform_io as host
 import json
 import hashlib
 import os
@@ -43,7 +44,7 @@ class PollReceipts(SendReceipts):
                  'readback_verified': False}
         guard = self.guard_path(agent, fingerprint)
         try:
-            fd = os.open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = host.secure_open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             pending = self.read(guard, fingerprint)
             return path, self.pending_result(pending, agent, request_id)
@@ -53,7 +54,7 @@ class PollReceipts(SendReceipts):
         # If a crash occurs after the guard but before this file, the guard is
         # still enough to block a fresh request ID with the same payload.
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = host.secure_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             # No external call has occurred; release only this new fingerprint
             # guard, then verify the existing request's original payload.

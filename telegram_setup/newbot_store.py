@@ -3,13 +3,13 @@
 No tool exposes token bytes. Same-UID SSH/processes can still read these files;
 this is not an OS isolation or authenticated-human approval boundary.
 """
-import fcntl
+from . import platform_io as host
+from .platform_io import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import stat
 import time
 
 from .newbot_protocol import newbot_plan
@@ -20,9 +20,7 @@ _AGENT = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
 
 
 def _sync(folder):
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try: os.fsync(fd)
-    finally: os.close(fd)
+    host.sync_directory(folder)
 
 
 def _binding(agent, name, username, request_id):
@@ -37,6 +35,15 @@ def _key(agent, request_id): return hashlib.sha256((agent + '\0' + request_id).e
 
 def _create_json(folder, name, value):
     folder = secure_directory(folder)
+    if host.WINDOWS:
+        if Path(name).name != name:
+            raise ValueError("unexpected filename")
+        fd = host.secure_open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        return
     parent_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
@@ -83,7 +90,7 @@ class OperatorApprovals:
         # before unlink still fails closed because the used marker exists.
         os.link(source, used, follow_symlinks=False)
         _sync(folder)
-        linked = json.loads(read_private(used, 4096))
+        linked = json.loads(read_private(used, 4096, links=2))
         if (linked.get('binding') != _binding(agent, name, username, request_id)
                 or type(linked.get('expires_at')) is not int or linked['expires_at'] <= int(time.time())):
             raise PermissionError('exact_operator_approval_required')
@@ -96,10 +103,8 @@ class NewBotClaims:
 
     def __enter__(self):
         root = secure_directory(self.folder)
-        fd = os.open(root / '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+        fd = host.secure_open(root / '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        if not host.valid_descriptor(fd, exact=True):
             os.close(fd); raise PermissionError('newbot_lock_unsafe')
         try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BaseException: os.close(fd); raise

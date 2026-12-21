@@ -15,7 +15,7 @@ import time
 import webbrowser
 
 from .config import ROOT, connection_lock, prepare_private, private_dir
-from . import permissions
+from . import permissions, platform_io as host
 
 ASSETS = Path(__file__).with_name('web_assets')
 STATES = frozenset({'connecting', 'qr', 'phone', 'code', 'password', 'authorized', 'error'})
@@ -43,14 +43,15 @@ class SetupController:
             except (OSError, ValueError):
                 selected = None
             return {**self.event, 'busy': self.busy, 'reader_only': self.reader_only,
-                    'dependencies_ready': (ROOT / '.venv/bin/python').is_file() and (ROOT / '.upstream').is_dir(),
+                    'dependencies_ready': (host.interpreter(ROOT)).is_file() and (ROOT / '.upstream').is_dir(),
+                    'windows': host.WINDOWS,
                     'git_available': shutil.which('git') is not None,
                     'uv_available': shutil.which('uv') is not None,
                     'api_configured': (private_dir() / 'credentials.json').is_file(),
                     'selection': selected,
                     'capabilities': [{'id': key, 'title': value[0], 'detail': value[1]}
                                      for key, value in permissions.CAPABILITIES.items()
-                                     if not self.reader_only or key == 'read'],
+                                     if (not self.reader_only or key == 'read') and not (host.WINDOWS and key in {'agent-bot-create', 'agent-bot-notify'})],
                     'retry_after_seconds': max(0, int(self.retry_at - time.monotonic()) + 1)
                         if self.retry_at > time.monotonic() else 0}
 
@@ -80,6 +81,46 @@ class SetupController:
             'enabled': request.get('enabled'), 'transcription_engine': request.get('transcription_engine')})
         if self.reader_only and selected['enabled'] != ['read']:
             raise ValueError('reader_only')
+        if host.WINDOWS:
+            if selected["transcription_engine"] == "whisper":
+                raise ValueError("extra_model_required")
+            if any(name in selected["enabled"] for name in ("agent-bot-create", "agent-bot-notify")):
+                raise ValueError("separate_broker_required")
+            # A repeat visit must not drop existing scope, delegation or agent restrictions.
+            if (private_dir() / "permissions.json").exists():
+                prior = permissions.load_settings()
+                keep = {k: v for k, v in prior.items() if k not in selected}
+                for key, dependent in (("agent-peer-text", ("peer_text_authorization",)),
+                                       ("agent-peer-file", ("peer_file_authorization", "peer_file_grants"))):
+                    if key not in selected["enabled"]:
+                        for extra in dependent:
+                            keep.pop(extra, None)
+                selected = permissions.validate_settings({**keep, **selected})
+
+            for capability, field in (("agent-peer-text", "peer_text_authorization"),
+                                      ("agent-peer-file", "peer_file_authorization")):
+                if capability in selected["enabled"]:
+                    if selected.get(field) != "owner-delegated":
+                        if request.get("confirm_dot_writes") is not True:
+                            raise ValueError("confirm_dot_writes")
+                        selected[field] = "owner-delegated"
+            if "agent-peer-file" in selected["enabled"] and "peer_file_grants" not in selected:
+                selected["peer_file_grants"] = ["dot"]
+            selected = permissions.validate_settings(selected)
+
+            def windows_job():
+                from .config import check_upstream
+                self.set_event({"state": "installing"})
+                check_upstream()
+                try:
+                    with connection_lock():
+                        permissions.save_settings(selected)
+                except RuntimeError:
+                    self.set_event({"state": "error", "code": "session_busy_or_account_mismatch"})
+                    return
+                self.set_event({"state": "installed"})
+            self.start_job(windows_job)
+            return
         if not shutil.which('git') or not shutil.which('uv'):
             raise RuntimeError('prerequisites_missing')
 
@@ -99,7 +140,7 @@ class SetupController:
     def login(self, request):
         if request.get('method') not in ('qr', 'phone'):
             raise ValueError('invalid_method')
-        if not (ROOT / '.venv/bin/python').is_file():
+        if not (host.interpreter(ROOT)).is_file():
             raise RuntimeError('dependencies_missing')
         if permissions.load_settings() is None:
             raise RuntimeError('selection_missing')
@@ -111,9 +152,9 @@ class SetupController:
 
         def job():
             self.set_event({'state': 'connecting'})
-            child = subprocess.Popen([str(ROOT / '.venv/bin/python'), '-m', 'telegram_setup.web_login'],
+            child = subprocess.Popen([str(host.interpreter(ROOT)), '-X', 'utf8', '-B', '-m', 'telegram_setup.web_login'],
                 cwd=ROOT, env=dict(os.environ), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1)
             try:
                 with self.lock:
                     self.process = child
@@ -184,16 +225,16 @@ class SetupController:
     def check(self):
         def job():
             self.set_event({'state': 'checking'})
-            p = subprocess.run([str(ROOT / '.venv/bin/python'), str(ROOT / 'mcp_client.py'),
+            p = subprocess.run([str(host.interpreter(ROOT)), '-X', 'utf8', '-B', str(ROOT / 'mcp_client.py'),
                                 'status', '--timeout', '30'], cwd=ROOT, env=dict(os.environ),
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=60)
             try:
                 result = json.loads(p.stdout)
                 passed = p.returncode == 0 and result.get('connection_probe') == 'passed'
             except (ValueError, AttributeError):
                 passed = False
             self.set_event({'state': 'verified'} if passed else {'state': 'error', 'code': 'mcp_check_failed'})
-        if not (ROOT / '.venv/bin/python').is_file():
+        if not (host.interpreter(ROOT)).is_file():
             raise RuntimeError('dependencies_missing')
         self.start_job(job)
 
@@ -291,6 +332,12 @@ class SetupHandler(BaseHTTPRequestHandler):
                       '/api/answer': self.server.controller.answer}.get(self.path)
             if action:
                 action(data)
+            elif self.path == "/api/codex" and host.WINDOWS:
+                if data != {"register": True} or self.server.controller.status()["state"] != "verified":
+                    raise ValueError("verify_first")
+                from .windows_runtime import register_codex
+                self.reply(200, {"status": register_codex()})
+                return
             elif self.path == '/api/check':
                 self.server.controller.check()
             elif self.path == '/api/close':
@@ -302,7 +349,8 @@ class SetupHandler(BaseHTTPRequestHandler):
             self.reply(202, {'accepted': True})
         except (ValueError, RuntimeError) as error:
             safe = {'busy_or_cooldown', 'prerequisites_missing', 'dependencies_missing',
-                    'reader_only', 'invalid_method', 'input_not_expected'}
+                    'reader_only', 'invalid_method', 'input_not_expected', 'another_codex_connection',
+                    'custom_codex_config', 'extra_model_required', 'verify_first', 'confirm_dot_writes'}
             self.reply(409, {'error': str(error) if str(error) in safe else 'check_input_or_active_service'})
         except Exception:
             self.reply(400, {'error': 'operation_failed'})
@@ -332,7 +380,7 @@ def main():
             candidate = Path(args.connection_file).expanduser().absolute()
             if candidate.parent.resolve() != private_dir() or candidate.is_symlink():
                 parser.error('--connection-file must be a new file in the private installation directory')
-            fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW |
+            fd = host.secure_open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
                          getattr(os, 'O_CLOEXEC', 0), 0o600)
             # Only remove a handoff created by this invocation; an existing
             # file must survive validation or O_EXCL failures unchanged. Keep
@@ -373,9 +421,13 @@ def main():
                 current = handoff.lstat()
                 original = os.fstat(handoff_fd)
                 if (current.st_dev, current.st_ino) == (original.st_dev, original.st_ino):
+                    if host.WINDOWS:
+                        os.close(handoff_fd)
+                        handoff_fd = None
                     handoff.unlink()
             except FileNotFoundError:
                 pass
             finally:
-                os.close(handoff_fd)
+                if handoff_fd is not None:
+                    os.close(handoff_fd)
     return 0

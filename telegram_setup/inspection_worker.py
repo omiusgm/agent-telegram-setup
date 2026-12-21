@@ -3,8 +3,23 @@ import json
 import math
 import os
 from pathlib import Path
-import resource
 import sys
+
+
+def windows_limits(memory):
+    import win32api
+    import win32job
+    job = win32job.CreateJobObject(None, None)
+    code = win32job.JobObjectExtendedLimitInformation
+    policy = win32job.QueryInformationJobObject(job, code)
+    limits = policy["BasicLimitInformation"]
+    limits["LimitFlags"] = (win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY |
+                            win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS)
+    limits["ActiveProcessLimit"] = 1
+    policy["ProcessMemoryLimit"] = int(memory)
+    win32job.SetInformationJobObject(job, code, policy)
+    win32job.AssignProcessToJobObject(job, win32api.GetCurrentProcess())
+    return job
 
 
 def main():
@@ -13,14 +28,19 @@ def main():
     kind = sys.argv[2]
     limits = json.loads((directory / "limits.json").read_text())
     memory = limits["worker_memory_bytes"]
-    if sys.platform.startswith("linux"):
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-    # macOS RSS is supervised by the parent; RLIMIT_AS is unreliable there.
-    cpu = max(1, math.ceil(limits["worker_seconds"]))
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-    file_cap = max(limits["max_image_bytes"], limits["max_text_chars"] * 6 + 8192)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (file_cap, file_cap))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if os.name == "nt":
+        # Parent also enforces the wall-clock deadline and output cap.
+        _job = windows_limits(memory)
+    else:
+        import resource
+        if sys.platform.startswith("linux"):
+            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        # macOS RSS is supervised by the parent; RLIMIT_AS is unreliable there.
+        cpu = max(1, math.ceil(limits["worker_seconds"]))
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+        file_cap = max(limits["max_image_bytes"], limits["max_text_chars"] * 6 + 8192)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_cap, file_cap))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     result = {}
     try:
         source = directory / "input.bin"

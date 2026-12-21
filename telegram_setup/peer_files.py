@@ -1,11 +1,11 @@
 """Default-off exact peer-file writer over the existing shared Telegram runtime."""
+from . import platform_io as host
 import asyncio
 from dataclasses import asdict
 import hashlib
 import io
 import json
 import os
-import stat
 import time
 
 from mcp.server.fastmcp import Context
@@ -130,13 +130,12 @@ class PeerFileReceipts(SendReceipts):
     """Atomic complete claim, before the first possible send RPC."""
 
     def begin_file(self, request_id, fingerprint, receipt):
-        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = self.folder.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        host.make_directory(self.folder)
+        if not host.valid_directory(self.folder):
             raise PeerFileDenied('unsafe_peer_file_receipt_directory')
         path = self.path_for(RECEIPT_AGENT, request_id)
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = host.secure_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             return path, self.read(path, fingerprint)
         with os.fdopen(fd, 'w') as stream:

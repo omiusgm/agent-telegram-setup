@@ -5,7 +5,8 @@ This does not prevent prompt injection in ordinary downloaded documents.
 """
 from functools import wraps
 import inspect
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import os
 
 from mcp.server.fastmcp.exceptions import ToolError
 
@@ -33,9 +34,22 @@ def _forbidden(path, trusted_root=None):
             or any(part.casefold() in CONFIG_DIRS for part in parts))
 
 
+def validate_windows_name(value):
+    path = PureWindowsPath(value)
+    if (value.startswith(("\\\\", "//")) or (path.drive and not path.is_absolute())
+            or (path.root and not path.drive) or (path.drive and len(path.drive) != 2)):
+        raise ToolError(DENIED)
+    for item in path.parts[1 if path.anchor else 0:]:
+        if (":" in item or item.endswith((" ", ".")) or PureWindowsPath(item).is_reserved()
+                or any(ord(ch) < 32 for ch in item)):
+            raise ToolError(DENIED)
+
+
 def validate_download_path(value, *, files_root):
     if value is None or not value.strip():
         return  # Existing random default filename is retained.
+    if os.name == "nt":
+        validate_windows_name(value)
     supplied_root = Path(files_root).absolute()
     root = supplied_root.resolve(strict=True)
     requested = Path(value.strip())

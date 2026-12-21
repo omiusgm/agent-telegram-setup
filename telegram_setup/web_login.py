@@ -32,6 +32,36 @@ async def receive(field):
 
 
 async def read_line(timeout):
+    if sys.platform == "win32":
+        # Windows select() accepts sockets only. Poll the private anonymous pipe
+        # without leaving a blocked thread behind when a setup tab is closed.
+        import msvcrt
+        import os
+        import win32pipe
+        import pywintypes
+        fd = sys.stdin.fileno()
+        msvcrt.setmode(fd, os.O_BINARY)
+        handle = msvcrt.get_osfhandle(fd)
+        deadline = time.monotonic() + timeout
+        line = bytearray()
+        while time.monotonic() < deadline:
+            try:
+                preview, available, _ = win32pipe.PeekNamedPipe(handle, 16385)
+            except pywintypes.error as error:
+                if error.winerror in (109, 232, 233):
+                    raise RuntimeError("input_closed") from None
+                raise
+            if not available:
+                await asyncio.sleep(.04)
+                continue
+            at = preview.find(b"\n")
+            chunk = os.read(fd, min(at + 1 if at >= 0 else available, 16385 - len(line)))
+            if not chunk:
+                raise RuntimeError("input_closed")
+            line.extend(chunk)
+            if line.endswith(b"\n") or len(line) >= 16385:
+                return line.decode("utf-8")
+        raise RuntimeError("input_closed")
     # A timed-out to_thread(readline) leaves a blocked executor thread alive.
     # select has its own deadline, so the worker can actually exit on timeout.
     ready, _, _ = await asyncio.to_thread(select.select, [sys.stdin], [], [], timeout)

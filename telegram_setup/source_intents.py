@@ -3,11 +3,11 @@
 This is a routing check, not OS isolation: the owner and agents share a Unix UID.
 The file contains invite links and must never be published or logged.
 """
+from . import platform_io as host
 import os
 from contextlib import closing
 import re
 import sqlite3
-import stat
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -69,16 +69,14 @@ def extract_sources(text):
 
 def _database(home):
     home = Path(home)
-    info = home.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if not host.valid_directory(home):
         raise ValueError('private_directory_unsafe')
     p = home / 'source-intents.sqlite3'
     try:
-        fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = host.secure_open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(fd)
     except FileExistsError:
-        info = p.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+        if not host.valid_file(p):
             raise ValueError('intent_file_unsafe')
     db = sqlite3.connect(p, timeout=5)
     db.execute('CREATE TABLE IF NOT EXISTS intents (source TEXT NOT NULL, message_id TEXT NOT NULL, created REAL NOT NULL, status TEXT NOT NULL, PRIMARY KEY(source,message_id))')

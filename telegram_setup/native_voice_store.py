@@ -3,8 +3,9 @@
 The cache contains transcript text and chat/message IDs. It is owner-only local
 state, not a log or a defence against processes running as the same Unix UID.
 """
+from . import platform_io as host
 from contextlib import contextmanager
-import fcntl
+from .platform_io import fcntl
 import hashlib
 import json
 import os
@@ -41,11 +42,9 @@ class NativeVoiceStore:
     def locked(self):
         root = secure_directory(self.root)
         for name in ('voices', 'requests', 'cooldowns'): secure_directory(root / name)
-        fd = os.open(root / '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = host.secure_open(root / '.lock', os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
-                    or stat.S_IMODE(info.st_mode) != 0o600): raise PermissionError('voice_cache_lock_unsafe')
+            host.private_fd(fd, exact=True)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield
         finally:
@@ -62,11 +61,10 @@ class NativeVoiceStore:
 
     @staticmethod
     def _read(path):
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = host.secure_open(path, os.O_RDONLY | host.NONBLOCK)
         with os.fdopen(fd, 'rb') as stream:
             info = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
-                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > MAX_RECORD_BYTES):
+            if not host.valid_descriptor(stream.fileno(), exact=True) or info.st_size > MAX_RECORD_BYTES:
                 raise PermissionError('voice_cache_file_unsafe')
             data = stream.read(MAX_RECORD_BYTES + 1)
         if len(data) > MAX_RECORD_BYTES: raise ValueError('invalid_voice_cache')
@@ -78,15 +76,13 @@ class NativeVoiceStore:
     def _new(path, value):
         folder = secure_directory(path.parent)
         if len(list(folder.glob('*.json'))) >= MAX_RECORDS: raise ValueError('voice_cache_capacity_reached')
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = host.secure_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                 fd = None
                 json.dump(value, stream, ensure_ascii=False, separators=(',', ':'))
                 stream.flush(); os.fsync(stream.fileno())
-            directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(directory)
-            finally: os.close(directory)
+            host.sync_directory(folder)
         finally:
             if fd is not None: os.close(fd)
 

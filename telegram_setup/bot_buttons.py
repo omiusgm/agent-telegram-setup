@@ -5,6 +5,7 @@ owner approval. All operations need the caller's independently obtained scope.
 """
 from __future__ import annotations
 
+from . import platform_io as host
 import asyncio
 import hashlib
 import json
@@ -16,7 +17,6 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 
 _SENSITIVE_KEYS = {'token', 'access_token', 'refresh_token', 'auth_token', 'api_key', 'apikey',
@@ -162,13 +162,15 @@ def snapshot(message, chat_id):
 
 def _private_directory(path):
     info = Path(path).lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077):
+    if not host.valid_directory(path):
         raise ValueError('Journal directory must be a private directory owned by the current uid')
     return info
 
 
-def _private_file(info):
+def _private_file(info, path):
+    if host.WINDOWS:
+        host.private_path(path)
+        return
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
         raise ValueError('Journal must be a single-link regular file owned by the current uid with mode 0600')
@@ -184,18 +186,18 @@ class ReceiptJournal:
         self.path = Path(path)
         _private_directory(self.path.parent)
         flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
-        fd = os.open(self.path, flags, 0o600)
+        fd = host.secure_open(self.path, flags, 0o600)
         try:
             opened = os.fstat(fd)
-            _private_file(opened)
+            _private_file(opened, self.path)
             named = self.path.lstat()
-            _private_file(named)
+            _private_file(named, self.path)
             if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
                 raise ValueError('Journal inode changed before opening SQLite')
             self.db = sqlite3.connect(self.path, isolation_level=None)
             try:
                 after = self.path.lstat()
-                _private_file(after)
+                _private_file(after, self.path)
                 if (opened.st_dev, opened.st_ino) != (after.st_dev, after.st_ino):
                     raise ValueError('Journal inode changed while opening SQLite')
             except BaseException:
@@ -676,7 +678,7 @@ def register_bot_buttons(runtime, journal_root: Path, authorize):
             root = Path(journal_root)
             if not root.exists() and not root.is_symlink():
                 _private_directory(root.parent)
-                root.mkdir(mode=0o700, parents=False)
+                host.make_directory(root, parents=False, exist_ok=False)
             _private_directory(root)
             async def check(chat_id, action):
                 await authorize(account, chat_id, action)

@@ -74,3 +74,29 @@ def install_limits(runtime, upload):
 
     runtime._tool_timeout_seconds = timeout
     handlers[CallToolRequest] = dispatch
+
+
+def wait_for_file_reads(client):
+    """Wait on the exact read-only MTProto part that was throttled. Never replay sends."""
+    from telethon import errors, functions
+    if getattr(client, "_telegram_read_waits", False):
+        return
+    original = client._call
+    reads = (functions.upload.GetFileRequest, functions.upload.GetCdnFileRequest)
+    throttled = (errors.FloodWaitError, errors.FloodPremiumWaitError)
+
+    async def call(sender, request, *args, **kwargs):
+        if not _in_transfer.get() or not isinstance(request, reads):
+            return await original(sender, request, *args, **kwargs)
+        deadline = asyncio.get_running_loop().time() + 300
+        for attempt in range(7):
+            try:
+                return await original(sender, request, *args, **kwargs)
+            except throttled as exc:
+                delay = max(1, int(exc.seconds)) + 1
+                if delay > 121 or attempt == 6 or asyncio.get_running_loop().time() + delay > deadline:
+                    raise
+                await asyncio.sleep(delay)
+
+    client._call = call
+    client._telegram_read_waits = True

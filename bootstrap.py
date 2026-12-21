@@ -5,13 +5,15 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from telegram_setup.config import ROOT, UPSTREAM, UPSTREAM_COMMIT, UPSTREAM_URL, check_upstream
 from telegram_setup import permissions
 
 
 def main():
+    if os.name == "nt":
+        print("Для Windows запустите START.cmd в корне комплекта. Вход и права настраиваются в локальном мастере.")
+        return subprocess.run(["cmd.exe", "/d", "/c", "START.cmd"], cwd=ROOT).returncode
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uv", default="uv", help="uv executable (official Astral distribution)")
     parser.add_argument("--permissions", help="Capabilities explicitly chosen by the owner, comma-separated; include read")
@@ -37,8 +39,6 @@ def main():
     uv = shutil.which(args.uv)
     if not uv or not shutil.which("git"):
         parser.error("Нужны git и uv. См. README.md; системный Python не изменяется.")
-    if os.name != "posix":
-        parser.error("Этот пример использует POSIX flock; Windows не проверен и не поддерживается.")
     if not UPSTREAM.exists():
         subprocess.run(["git", "clone", "--no-checkout", UPSTREAM_URL, str(UPSTREAM)], check=True)
         subprocess.run(["git", "-C", str(UPSTREAM), "checkout", "--detach", UPSTREAM_COMMIT], check=True)

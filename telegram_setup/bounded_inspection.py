@@ -5,12 +5,12 @@ The subprocess is a resource boundary, NOT an OS security sandbox.
 """
 from __future__ import annotations
 
+from . import platform_io as host
 import asyncio
 from dataclasses import asdict, dataclass
 import json
 import math
 import os
-import stat
 from pathlib import Path
 import sys
 import tempfile
@@ -116,8 +116,8 @@ async def run_worker(directory: Path, kind: str, limits: Limits):
         sys.executable, "-I", str(worker), str(directory), kind,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL, cwd=directory,
-        env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-        start_new_session=True,
+        env=({k:os.environ[k] for k in ("SystemRoot","WINDIR","TEMP","TMP") if k in os.environ} if host.WINDOWS else {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}),
+        start_new_session=not host.WINDOWS,
     )
     try:
         async def supervise():
@@ -168,10 +168,8 @@ class Inspector:
         if not root.is_dir():
             raise ValueError("Inspection temp_root must be an existing files root")
         self.temp_root = root / ".inspection-tmp"
-        self.temp_root.mkdir(mode=0o700, exist_ok=True)
-        info = self.temp_root.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o700):
+        host.make_directory(self.temp_root, parents=False)
+        if not host.valid_directory(self.temp_root, exact=True):
             raise ValueError("Inspection working directory must be owned, private, and not a symlink")
         # Fail closed instead of accumulating queued tasks/private files.
         self.busy = False

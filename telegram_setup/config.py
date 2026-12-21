@@ -1,11 +1,11 @@
 """Configuration stays local; never log credentials or session contents."""
 
-import fcntl
+from . import platform_io as host
+from .platform_io import fcntl
 import json
 import os
 import re
 import subprocess
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -22,12 +22,18 @@ PROFILES = {
 
 
 def private_dir():
-    return Path(os.environ.get("AGENT_TELEGRAM_HOME", str(ROOT / ".local"))).expanduser().resolve()
+    fallback = ROOT / ".local"
+    if host.WINDOWS and (ROOT / "windows/dependencies.json").is_file() and ROOT.parent.name == "versions":
+        fallback = ROOT.parent.parent / "private"
+    path = Path(os.environ.get("AGENT_TELEGRAM_HOME", str(fallback))).expanduser()
+    return host.ensure_local(path) if host.WINDOWS else path.resolve()
 
 
 def prepare_private():
     os.umask(0o077)
     path = private_dir()
+    if host.WINDOWS:
+        return host.ensure_private_root(path)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.chmod(0o700)
     return path
@@ -37,6 +43,8 @@ def load_credentials():
     path = private_dir() / "credentials.json"
     if not path.exists():
         return {}
+    if host.WINDOWS:
+        host.private_path(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     if (not isinstance(data, dict) or type(data.get("api_id")) is not int
             or data["api_id"] <= 0
@@ -50,7 +58,7 @@ def load_credentials():
 
 def save_credentials(data):
     folder = prepare_private()
-    fd, temporary = tempfile.mkstemp(prefix=".credentials-", dir=folder)
+    fd, temporary = host.temporary_file(prefix=".credentials-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2)
@@ -66,7 +74,7 @@ def save_credentials(data):
 @contextmanager
 def connection_lock():
     path = prepare_private() / "client.lock"
-    with path.open("a") as stream:
+    with os.fdopen(host.secure_open(path, os.O_CREAT | os.O_RDWR), "r+b") as stream:
         path.chmod(0o600)
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -138,6 +146,10 @@ def configure_environment(data):
 
 
 def check_upstream():
+    if host.WINDOWS:
+        from .windows_runtime import check_distribution
+        check_distribution(ROOT, UPSTREAM, UPSTREAM_COMMIT)
+        return
     try:
         head = subprocess.check_output(["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"], text=True).strip()
         dirty = subprocess.check_output(["git", "-C", str(UPSTREAM), "status", "--porcelain", "--untracked-files=no"], text=True).strip()

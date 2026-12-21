@@ -1,10 +1,11 @@
 """Prepare the pinned upstream; the shared backend owns the account lock."""
 
+from . import platform_io as host
 import asyncio
 import os
 import sys
 
-from .config import ROOT, UPSTREAM, check_upstream, configure_environment, connection_lock, load_credentials, prepare_private
+from .config import UPSTREAM, check_upstream, configure_environment, connection_lock, load_credentials, prepare_private
 from .access_guard import enforce_transcription_engine, enforce_permission_snapshot
 
 
@@ -15,13 +16,13 @@ def prepare():
         raise RuntimeError("Сначала завершите локальный вход: python -m telegram_setup.login")
     settings = configure_environment(data)
     files = prepare_private() / "files"
-    files.mkdir(exist_ok=True, mode=0o700)
+    host.make_directory(files)
     files.chmod(0o700)
     os.chdir(UPSTREAM)
     sys.path.insert(0, str(UPSTREAM))
     sys.argv = [str(UPSTREAM / "main.py"), str(files)]
     from telegram_mcp import runner
-    from telegram_mcp import tools  # noqa: F401; register tools before filtering
+    from telegram_mcp import tools  # noqa: F401  # register tools before filtering
     from telegram_mcp import runtime
     from telegram_mcp.install_guard import assert_safe_distribution
     assert_safe_distribution()
@@ -116,7 +117,9 @@ def prepare():
                     raise RuntimeError("Аккаунт не совпадает с сохранённым владельцем.")
                 if voice_services is not None:
                     await voice_services[id(client)].activate(me.id)
-            from .transfer_limits import upload_limit, install_limits
+            from .transfer_limits import upload_limit, install_limits, wait_for_file_reads
+            if host.WINDOWS:
+                wait_for_file_reads(runtime.get_client(None))
             install_limits(runtime, await upload_limit(runtime.get_client(None), me))
             # No full-dialog cache warmer: read only on an explicit MCP call.
             await runner._serve("stdio")

@@ -1,6 +1,7 @@
 """A single outgoing Telegram message. No bulk, dialog, unpin or history operations."""
 from __future__ import annotations
 
+from . import platform_io as host
 import asyncio
 import contextlib
 import hmac
@@ -10,7 +11,6 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
-import stat
 import time
 from datetime import timezone
 from typing import Literal
@@ -49,10 +49,9 @@ def binding(root, owner_id=None):
     path = Path(root) / GRANT
     try:
         check_private(path.parent, folder=True)
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-            st = os.fstat(f.fileno())
-            want(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1 and
-                 stat.S_IMODE(st.st_mode) == 0o600 and 0 < st.st_size < 1024, "unsafe_delete_grant")
+        with os.fdopen(host.secure_open(path, os.O_RDONLY | host.NONBLOCK), "rb") as f:
+            st = host.private_fd(f.fileno(), exact=True)
+            want(0 < st.st_size < 1024, "unsafe_delete_grant")
             policy = json.loads(f.read(1024))
         want(type(policy) is dict and set(policy)=={"version","profile","owner","enabled","scope","generation"}
              and policy["version"] == 1 and policy["enabled"] is True and policy["profile"] == PROFILE
@@ -102,7 +101,7 @@ class Journal:
         self.dir.mkdir(mode=0o700,exist_ok=True)
         check_private(self.dir,folder=True)
         self.path=self.dir/"receipts.sqlite3"
-        fd=os.open(self.path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+        fd=host.secure_open(self.path,os.O_RDWR|os.O_CREAT|host.NONBLOCK,0o600)
         os.close(fd)
         with self.open() as db:
             db.executescript("""

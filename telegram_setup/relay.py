@@ -1,7 +1,8 @@
-"""Stdio clients share one local account process through a private Unix socket."""
+"""Stdio clients share one local account process through a private local connection."""
 
+from . import platform_io as host
 import errno
-import fcntl
+from .platform_io import fcntl
 import hashlib
 import os
 import socket
@@ -16,6 +17,8 @@ from .config import ROOT, prepare_private, private_dir
 
 
 def socket_path():
+    if host.WINDOWS:
+        return private_dir() / "backend.pipe.json"
     # macOS limits Unix socket paths to 104 bytes. Deep project paths do not fit.
     key = hashlib.sha256(str(private_dir()).encode()).hexdigest()[:20]
     folder = Path('/tmp') / f'agent-telegram-{os.getuid()}-{key}'
@@ -28,6 +31,9 @@ def socket_path():
 
 
 def connect(path):
+    if host.WINDOWS:
+        from .windows_pipe import connect as connect_pipe
+        return connect_pipe(path)
     connection = socket.socket(socket.AF_UNIX)
     try:
         connection.settimeout(2)
@@ -50,7 +56,7 @@ def open_connection():
     if os.environ.get('AGENT_TELEGRAM_MANAGED_BACKEND') == '1':
         raise RuntimeError('Managed Telegram backend is not ready; wait for its service')
     deadline = time.monotonic() + 60
-    with (folder / 'shared-start.lock').open('a') as lock:
+    with os.fdopen(host.secure_open(folder / 'shared-start.lock', os.O_CREAT | os.O_RDWR), 'r+b') as lock:
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -65,9 +71,11 @@ def open_connection():
         log_path = folder / 'shared-server.log'
         with log_path.open('ab') as log:
             log_path.chmod(0o600)
-            child = subprocess.Popen([sys.executable, '-m', 'telegram_setup.shared'],
+            options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+                       if host.WINDOWS else {"start_new_session": True})
+            child = subprocess.Popen([sys.executable, '-X', 'utf8', '-B', '-m', 'telegram_setup.shared'],
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=log, start_new_session=True)
+                stderr=log, **options)
         while time.monotonic() < deadline:
             if child.poll() is not None:
                 break
@@ -81,6 +89,9 @@ def open_connection():
 def main():
     try:
         connection = open_connection()
+        if host.WINDOWS:
+            from .windows_pipe import relay
+            return relay(connection)
 
         def upload():
             try:

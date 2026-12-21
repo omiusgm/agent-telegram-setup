@@ -1,6 +1,7 @@
 """One session holder, multiple independent MCP sessions, no TCP listener."""
 
 import argparse
+import os
 import sys
 
 import anyio
@@ -39,7 +40,11 @@ def should_keep_alive(settings):
 async def serve_socket(mcp, path, *, idle_seconds=IDLE_SECONDS, keep_alive=None):
     # Caller holds the account lock. A second backend cannot unlink a live socket.
     path.unlink(missing_ok=True)
-    listener = await anyio.create_unix_listener(str(path), mode=0o600)
+    if os.name == "nt":
+        from .windows_pipe import Listener
+        listener = Listener(path)
+    else:
+        listener = await anyio.create_unix_listener(str(path), mode=0o600)
     active = 0
     last_disconnect = anyio.current_time()
 

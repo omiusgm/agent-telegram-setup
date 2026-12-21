@@ -1,10 +1,10 @@
 """Choose and persist MCP capabilities without touching Telegram authorization."""
 
+from . import platform_io as host
 import argparse
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 from .config import PROFILES, prepare_private, private_dir
@@ -131,6 +131,8 @@ def load_settings():
         raise ValueError("Unknown AGENT_TELEGRAM_ACCESS profile")
     path = private_dir() / "permissions.json"
     if path.exists():
+        if host.WINDOWS:
+            host.private_path(path)
         # A saved granular choice supersedes the old three-profile setting.
         return validate_settings(json.loads(path.read_text(encoding="utf-8")))
     if legacy is not None:
@@ -141,7 +143,7 @@ def load_settings():
 def save_settings(data):
     data = validate_settings(data)
     folder = prepare_private()
-    fd, temporary = tempfile.mkstemp(prefix=".permissions-", dir=folder)
+    fd, temporary = host.temporary_file(prefix=".permissions-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2)

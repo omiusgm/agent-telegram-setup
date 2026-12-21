@@ -3,6 +3,7 @@
 Inject a backend bound to the EXISTING shared account. Do not install automatically.
 Metadata is untrusted content. Transport references never enter public results/ledger.
 """
+from . import platform_io as host
 import hashlib
 import json
 import os
@@ -93,11 +94,10 @@ class StickerControls:
             file_root = Path(configured_file_root).resolve(strict=True)
             if file_root not in self.preview_cache.resolve().parents:
                 raise ValueError('Preview cache must be inside the existing configured file root')
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if (self.path.parent.is_symlink() or self.path.parent.stat().st_uid != os.getuid()
-                or self.path.parent.stat().st_mode & 0o077):
+        host.make_directory(self.path.parent)
+        if not host.valid_directory(self.path.parent):
             raise ValueError('Ledger directory must be owner-only, owned by current user, and not a symlink')
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = host.secure_open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
         os.close(fd)
         self.path.chmod(0o600)
         with self.db() as db:
@@ -224,18 +224,18 @@ class StickerControls:
         if self.preview_cache is not None:
             if self.preview_cache.is_symlink():
                 raise ValueError('Preview cache must not be a symlink')
-            self.preview_cache.mkdir(mode=0o700, parents=False, exist_ok=True)
-            if self.preview_cache.stat().st_uid != os.getuid():
+            host.make_directory(self.preview_cache, parents=False)
+            if not host.valid_directory(self.preview_cache):
                 raise ValueError('Preview cache must be owned by the current account')
             self.preview_cache.chmod(0o700)
             suffix = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp'}[mime]
             path = self.preview_cache / (str(doc.id) + '-' + response['sha256'] + suffix)
             try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                fd = host.secure_open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(fd, 'wb') as stream:
                     stream.write(data)
             except FileExistsError:
-                if path.is_symlink() or path.stat().st_uid != os.getuid() or path.read_bytes() != data:
+                if not host.valid_file(path) or path.read_bytes() != data:
                     raise ValueError('Preview cache collision')
                 path.chmod(0o600)
             response['path'] = str(path.absolute())

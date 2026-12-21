@@ -1,6 +1,7 @@
 """Private staging and bounded host-file fetch; no cloud file IDs are fabricated."""
+from . import platform_io as host
 import hashlib
-import fcntl
+from .platform_io import fcntl
 import http.client
 import ipaddress
 import json
@@ -11,7 +12,6 @@ import shutil
 import socket
 import ssl
 import time
-import stat
 import tempfile
 import io
 from .transfer_limits import MAX_DOWNLOAD, TRANSFER_TIMEOUT
@@ -121,7 +121,7 @@ class StagedFiles:
             raise ValueError('file_bytes_required')
         validate_file_metadata(filename, mime_type, len(data), digest_of(data), self.maximum)
         secure_directory(self.folder)
-        fd = os.open(self.folder / '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = host.secure_open(self.folder / '.lock', os.O_RDWR | os.O_CREAT, 0o600)
         with os.fdopen(fd, 'a') as stream:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             return self._put(agent, data, filename, mime_type, kind=kind, message_id=message_id, chat_id=chat_id,
@@ -150,7 +150,7 @@ class StagedFiles:
             raise ValueError('agent_staging_capacity_reached')
         staging_id = opaque_id()
         directory = self.entry(staging_id)
-        directory.mkdir(mode=0o700)
+        host.make_directory(directory, parents=False, exist_ok=False)
         meta = {'staging_id': staging_id, 'agent': agent, 'kind': kind,
                 'file_name': filename, 'mime_type': mime_type, 'size': len(data),
                 'sha256': digest, 'expires_at': int(time.time()) + (LARGE_TTL if len(data) > BUFFER_BYTES and self.ttl == FILE_TTL_SECONDS else self.ttl)}
@@ -167,7 +167,7 @@ class StagedFiles:
                 raise ValueError('numeric_avatar_source_required')
             meta.update(peer_id=peer_id, photo_id=photo_id)
         try:
-            fd = os.open(directory / 'blob', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = host.secure_open(directory / 'blob', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, 'wb') as stream:
                 if isinstance(data, DiskBuffer):
                     data.stream.seek(0)
@@ -201,11 +201,10 @@ class StagedFiles:
 
     def _open(self, meta):
         path = self.entry(meta['staging_id']) / 'blob'
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = host.secure_open(path, os.O_RDONLY | host.NONBLOCK)
         try:
             info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size != meta['size']
+            if (not host.valid_descriptor(fd) or info.st_size != meta['size']
                     or (meta['size'] > BUFFER_BYTES and
                         meta.get('_stamp') != [info.st_ino, info.st_mtime_ns])):
                 raise ValueError('staged_file_integrity_failed')

@@ -10,6 +10,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FILES = (
+    ".gitattributes",
+    "windows/QUICKSTART.txt",
+    "START.cmd",
+    "DOT.cmd",
+    "RUN.cmd",
+    "telegram_setup/windows_dot.py",
+    "CHECK.cmd",
+    "PATHS.cmd",
+    "CODEX.cmd",
+    "STATUS.cmd",
+    "WINDOWS.md",
+    "windows/install.py",
+    "windows/launch.cmd",
+
+    "windows/dependencies.json",
+    "windows/files.json",
+    "tests/test_windows.py",
+    "windows_entry.py",
+    "windows_check.py",
+    "scripts/build_windows.py",
+    "telegram_setup/platform_io.py",
+    "telegram_setup/windows_pipe.py",
+    "telegram_setup/windows_runtime.py",
+
     "START.md",
     "scripts/build_client_zip.py",
     "scripts/check_large_transfers.py",

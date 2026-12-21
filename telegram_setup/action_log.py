@@ -1,6 +1,7 @@
 """Private action metadata only. Never persist request bodies or Telegram message text."""
 from __future__ import annotations
 
+from . import platform_io as host
 from contextlib import closing
 from datetime import datetime, timezone
 import hmac
@@ -11,7 +12,6 @@ import re
 import secrets
 import socket
 import sqlite3
-import stat
 import time
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
@@ -49,10 +49,10 @@ def safe_name(value):
 
 
 def check_private(path, *, folder=False):
-    st=path.lstat()
-    if (not (stat.S_ISDIR(st.st_mode) if folder else stat.S_ISREG(st.st_mode) and st.st_nlink==1)
-            or st.st_uid!=os.getuid() or stat.S_IMODE(st.st_mode)!=(0o700 if folder else 0o600)):
-        raise PermissionError("unsafe_audit_storage")
+    try:
+        host.private_path(path, directory=folder, exact=True)
+    except PermissionError:
+        raise PermissionError("unsafe_audit_storage") from None
 
 
 def numeric(value):
@@ -92,30 +92,30 @@ class ActionLog:
     """One local store for all processes of one installation. A pending row is never success."""
     def __init__(self, root):
         self.root=Path(root)/"action-audit"
-        self.root.mkdir(mode=0o700, exist_ok=True)
+        host.make_directory(self.root, parents=False)
         check_private(self.root,folder=True)
         self.path=self.root/"actions.sqlite3"
         self.key_path=self.root/"key"
-        fd=os.open(self.root/"init.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-        import fcntl
+        fd=host.secure_open(self.root/"init.lock",os.O_CREAT|os.O_RDWR,0o600)
+        from .platform_io import fcntl
         with os.fdopen(fd,"r+b") as f:
             check_private(self.root/"init.lock")
             fcntl.flock(f.fileno(),fcntl.LOCK_EX)
             if not self.key_path.exists():
                 if self.path.exists():
                     raise RuntimeError("audit_key_missing")
-                fd=os.open(self.key_path,os.O_WRONLY|os.O_NOFOLLOW|os.O_CREAT|os.O_EXCL,0o600)
+                fd=host.secure_open(self.key_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
                 with os.fdopen(fd,"wb") as keyfile:
                     keyfile.write(secrets.token_bytes(32))
                     keyfile.flush()
                     os.fsync(keyfile.fileno())
             check_private(self.key_path)
-            with os.fdopen(os.open(self.key_path,os.O_RDONLY|os.O_NOFOLLOW),"rb") as keyfile:
+            with os.fdopen(host.secure_open(self.key_path,os.O_RDONLY),"rb") as keyfile:
                 self._key=keyfile.read(33)
             if len(self._key)!=32:
                 raise RuntimeError("invalid_audit_key")
             if not self.path.exists():
-                os.close(os.open(self.path,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600))
+                os.close(host.secure_open(self.path,os.O_RDWR|os.O_CREAT|os.O_EXCL,0o600))
             with closing(self.db()) as db:
                 db.executescript(SCHEMA)
                 with db:

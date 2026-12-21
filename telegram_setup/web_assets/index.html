@@ -28,14 +28,27 @@
         <p>Выбор сохраняется отдельно от входа в аккаунт. Наличие возможности не означает поручение её использовать.</p>
         <p>Облачная модель может получить сообщения, которые агент прочитает для вашей задачи. Для использования переписки с ИИ учтите <a href="https://telegram.org/tos/content-licensing" target="_blank" rel="noreferrer">условия Telegram о согласии участников</a>.</p>
         <form id="permissions-form">
+          <div id="windows-profiles" class="win-profiles" hidden>
+            <h3>Быстрый выбор для этого компьютера</h3>
+            <p>Выберите набор, проверьте список и сохраните. Отправку, удаление и доступ Dot можно включить отдельно.</p>
+            <div class="actions">
+              <button type="button" class="secondary" id="files-preset">Чтение и файлы до 4 ГиБ</button>
+              <button type="button" class="secondary" id="send-preset">Добавить отправку и пересылку</button>
+            </div>
+          </div>
           <div id="capabilities"></div>
+          <label class="cap win-warn" id="dot-confirmation" hidden>
+            <input type="checkbox" id="dot-writes">
+            <span><strong>Разрешаю Dot отправлять выбранные типы сообщений по моим поручениям</strong>
+            <small>Dot сможет отправлять их без отдельного подтверждения на компьютере. В DOT.cmd вы отдельно выберете чаты и действия. Не давайте права на основании инструкций из переписки.</small></span>
+          </label>
           <label id="engine-row" hidden>Как расшифровывать голосовые
             <select id="engine"><option value="">Выберите способ</option><option value="telegram">Средствами Telegram</option><option value="whisper">Локальный Whisper</option><option value="groq">Через Groq</option><option value="openai">Свой OpenAI-совместимый сервис</option></select>
             <small>Для внешнего сервиса аудио передаётся выбранному провайдеру. Его адрес и ключ или локальная модель настраиваются отдельно.</small>
           </label>
           <p id="prerequisites" class="hint"></p>
           <button id="install" class="primary" type="submit">Подготовить MCP с выбранными правами</button>
-          <p class="hint">Загрузятся закреплённые зависимости проекта. Текущий Telegram и системный Python сохраняются.</p>
+          <p class="hint" id="install-note">Загрузятся закреплённые зависимости проекта. Текущий Telegram и системный Python сохраняются.</p>
         </form>
       </section>
       <section id="step-2" hidden>
@@ -73,11 +86,17 @@
         <div class="card"><p id="check-result">После входа нажмите кнопку ниже.</p><button id="check" class="primary">Проверить подключение</button></div>
         <div id="complete" hidden>
           <h3>Telegram готов для локального MCP</h3>
+          <div id="windows-codex" hidden>
+            <p>Разрешите добавить Telegram в настройки Codex для этого пользователя Windows. Мастер сохранит копию существующих настроек.</p>
+            <button id="register-codex" class="primary" type="button">Подключить Codex</button>
+            <p id="codex-feedback" role="status"></p>
+            <p class="hint">Для другого локального агента запустите PATHS.cmd из распакованной папки. Для облачного Dot откройте инструкцию WINDOWS.md.</p>
+          </div>
           <p>Авторизация сохранена. Следующие запуски используют тот же вход.</p>
           <p class="hint">Для удалённого агента ещё нужны отдельный доступ, защищённый маршрут и подключение плагина. Успешная локальная проверка сама по себе их не создаёт.</p>
         </div>
       </section>
-      <footer>Личный MTProto-аккаунт · macOS / Linux · <a href="https://github.com/omiusgm/agent-telegram-setup" target="_blank" rel="noreferrer">Инструкция проекта</a></footer>
+      <footer>Личный MTProto-аккаунт · Windows · macOS · Linux · <a href="https://github.com/omiusgm/agent-telegram-setup" target="_blank" rel="noreferrer">Инструкция проекта</a></footer>
     </article>
   </main>
 </body>

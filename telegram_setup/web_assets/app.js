@@ -18,6 +18,11 @@ const messages = {
   closed: 'Мастер закрыт. Эту вкладку можно закрыть.'
 };
 const errors = {
+  another_codex_connection: 'В Codex уже есть другая настройка Telegram. Она сохранена. Сравните пути с выводом PATHS.cmd.',
+  custom_codex_config: 'В Codex используются индивидуальные параметры. Откройте PATHS.cmd и сверьте их с агентом.',
+  confirm_dot_writes: 'Подтвердите режим отправки через Dot или снимите галочки отправки в выбранные чаты.',
+  verify_first: 'Сначала проверьте подключение Telegram.',
+  extra_model_required: 'Для локального Whisper нужна отдельная установка модели.',
   prerequisites_missing: 'Для установки нужны Git и uv. Попросите устанавливающего агента подготовить их, затем запустите этот мастер снова.',
   dependencies_missing: 'Сначала подготовьте MCP на шаге «Возможности».',
   busy_or_cooldown: 'Операция уже идёт или действует ограничение Telegram. Дождитесь её завершения.',
@@ -55,28 +60,61 @@ async function api(path, data) {
 function localError(text) { localErrorState=current?.state || 'ready'; notice(text, 'error'); }
 function showError(error) { localError(errors[error.message] || errors.operation_failed); }
 function engineVisibility() { $('engine-row').hidden = !document.querySelector('[data-cap="transcribe"]')?.checked; }
+function dotConfirmation() {
+  const requested = current?.windows && ['agent-peer-text','agent-peer-file'].some(id =>
+    document.querySelector('[data-cap="'+id+'"]')?.checked);
+  $('dot-confirmation').hidden = !requested;
+  if (!requested) $('dot-writes').checked = false;
+}
+function addCapabilities(names) {
+  for (const id of names) {
+    const item=document.querySelector('[data-cap="'+id+'"]');
+    if (item) item.checked=true;
+  }
+  engineVisibility();
+  dotConfirmation();
+}
+$('files-preset').addEventListener('click',()=>addCapabilities(['media','download']));
+$('send-preset').addEventListener('click',()=>addCapabilities(['send-text','send-files','forward']));
 function selection(status) {
+  if (status.windows) {
+    $('install-note').textContent = 'Программа уже установлена. Сохраните выбранные права и перейдите ко входу.';
+    $('install').textContent = 'Сохранить права и продолжить';
+    $('windows-codex').hidden = false;
+    $('windows-profiles').hidden = false;
+    $('engine').querySelector('option[value="whisper"]')?.remove();
+  }
   $('capabilities').replaceChildren();
   const enabled = status.selection?.enabled || ['read'];
   for (const item of status.capabilities) {
     const label = document.createElement('label'); label.className='cap';
     const input = document.createElement('input'); input.type='checkbox'; input.dataset.cap=item.id;
-    input.checked=enabled.includes(item.id); input.disabled=item.id==='read'; input.addEventListener('change', engineVisibility);
+    input.checked=enabled.includes(item.id); input.disabled=item.id==='read'; input.addEventListener('change',engineVisibility); input.addEventListener('change',()=> {
+      if (['agent-peer-text','agent-peer-file'].includes(item.id)) $('dot-writes').checked=false;
+      dotConfirmation();
+    });
     const span=document.createElement('span'), title=document.createElement('strong'), detail=document.createElement('small');
     title.textContent=item.title; detail.textContent=item.detail; span.append(title,detail); label.append(input,span); $('capabilities').append(label);
   }
   $('engine').value=status.selection?.transcription_engine || '';
-  engineVisibility(); renderedSelection=true;
-  step(status.dependencies_ready && status.selection ? 2 : 1);
+  engineVisibility();
+  dotConfirmation();
+  if (status.windows) {
+    const needsApproval = ['agent-peer-text','agent-peer-file'].filter(key => enabled.includes(key));
+    $('dot-writes').checked = needsApproval.length > 0 && needsApproval.every(key =>
+      status.selection?.[key==='agent-peer-text'?'peer_text_authorization':'peer_file_authorization']==='owner-delegated');
+  }
+  renderedSelection=true;
+  step(status.dependencies_ready && status.selection ? (status.windows && status.api_configured ? 3 : 2) : 1);
 }
 function render(status) {
   const previous=current?.state, previousInvalid=current?.invalid; current=status;
   if (previous!==status.state) localErrorState=null;
   if (!renderedSelection) selection(status);
-  $('badge').textContent = status.reader_only ? 'Общий сервис · только чтение' : 'Локальное подключение';
+  $('badge').textContent = status.windows ? 'Windows · локальный MCP' : status.reader_only ? 'Общий сервис · только чтение' : 'Локальное подключение';
   $('api-fields').hidden=status.api_configured;
   $('api-ready').hidden=!status.api_configured;
-  $('prerequisites').textContent=(!status.git_available || !status.uv_available)
+  $('prerequisites').textContent=status.windows ? 'Программа хранит данные входа в профиле этого пользователя Windows.' : (!status.git_available || !status.uv_available)
     ? 'Для первой установки агенту нужно подготовить Git и uv. Дальнейший вход проходит в этом окне.' : '';
   $('install').disabled=status.busy;
   $('login-qr').disabled=$('login-phone').disabled=status.busy || status.retry_after_seconds>0 || !status.dependencies_ready || !status.selection || ['authorized','verified'].includes(status.state);
@@ -97,7 +135,7 @@ function render(status) {
   $('complete').hidden=status.state!=='verified';
   $('check-result').textContent=status.state==='verified'?'✓ Инициализация MCP и чтение аккаунта прошли.':status.state==='checking'?'Проверяем…':'После входа нажмите кнопку ниже.';
   if (previous!==status.state) {
-    if (status.state==='installed') step(2);
+    if (status.state==='installed') step(status.windows && status.api_configured ? 3 : 2);
     if (['qr','phone','code','password'].includes(status.state)) step(2);
     if (status.state==='authorized') step(3);
     if (status.state==='verified') step(3);
@@ -114,7 +152,12 @@ $('permissions-form').addEventListener('submit',async event=>{
   const enabled=Array.from(document.querySelectorAll('[data-cap]:checked')).map(x=>x.dataset.cap);
   const transcription_engine=enabled.includes('transcribe')?$('engine').value:null;
   if (enabled.includes('transcribe')&&!transcription_engine) { localError('Выберите способ расшифровки голосовых.'); return; }
-  try { await api('install',{enabled,transcription_engine}); await refresh(); } catch(error) { showError(error); }
+  const config={enabled,transcription_engine};
+  if (current?.windows && !$('dot-confirmation').hidden) {
+    if (!$('dot-writes').checked) { localError(errors.confirm_dot_writes); $('dot-writes').focus(); return; }
+    config.confirm_dot_writes=true;
+  }
+  try { await api('install',config); await refresh(); } catch(error) { showError(error); }
 });
 function fillApiPair(text) {
   const pair = /^API_ID=([1-9][0-9]*)\r?\nAPI_HASH=([a-f0-9]{32})$/i.exec(text.trim());
@@ -170,3 +213,17 @@ $('secret-form').addEventListener('submit',async event=>{
 $('check').addEventListener('click',async()=>{try { await api('check',{}); await refresh(); } catch(error) { showError(error); }});
 $('close').addEventListener('click',async()=>{try { await api('close',{}); clearInterval(timer); token=null; $('qr-image').removeAttribute('src'); $('secret').value=''; notice(messages.closed); document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true); } catch(error) { showError(error); }});
 step(1); refresh(); timer=setInterval(refresh,1200);
+
+$('register-codex').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api('codex', {register: true});
+    $('codex-feedback').textContent = result.status==='already_configured'
+      ? 'Codex уже подключён. Откройте новый чат и проверьте Telegram.'
+      : 'Настройки сохранены. Перезапустите Codex и проверьте Telegram в новом чате.';
+  } catch (error) {
+    button.disabled = false;
+    $('codex-feedback').textContent = errors[error.message] || 'Не удалось сохранить настройки. Проверьте PATHS.cmd.';
+  }
+});

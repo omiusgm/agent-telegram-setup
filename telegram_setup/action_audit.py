@@ -3,6 +3,7 @@
 No interception of session keys, message content or Telegram authentication. The
 gateway supplies authenticated identity, never a field provided by the model.
 """
+from . import platform_io as host
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -13,7 +14,6 @@ from pathlib import Path
 import re
 import secrets
 import socket
-import stat
 import struct
 import subprocess
 import sys
@@ -284,11 +284,10 @@ def owner_reader(log,agent):
     if not safe_name(agent):
         return False
     try:
-        fd=os.open(log.root/"reader",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        fd=host.secure_open(log.root/"reader",os.O_RDONLY|host.NONBLOCK)
         with os.fdopen(fd,"rb") as f:
-            st=os.fstat(fd)
-            return (stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1
-                    and stat.S_IMODE(st.st_mode)==0o600 and f.read(128).strip()==agent.encode())
+            host.private_fd(f.fileno(), exact=True)
+            return f.read(128).strip()==agent.encode()
     except OSError:
         return False
 

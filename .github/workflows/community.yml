@@ -1,26 +1,47 @@
-name: Community files
+name: Windows client checks
 on:
   pull_request:
+    branches: [windows]
   push:
-    branches: [main]
+    branches: [windows]
 permissions:
   contents: read
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      TG_SETUP_BATCH: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Check contribution entry points
+        shell: pwsh
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          files = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md',
-                   '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
-                   '.github/ISSUE_TEMPLATE/config.yml', '.github/pull_request_template.md']
-          for name in files:
-              p = Path(name)
-              assert p.is_file() and p.stat().st_size > 0, name
-          print('Community entry points OK')
-          PY
+          foreach ($file in @('README.md','WINDOWS.md','CONTRIBUTING.md','SECURITY.md','CODE_OF_CONDUCT.md',
+             '.github/ISSUE_TEMPLATE/bug_report.yml','.github/ISSUE_TEMPLATE/feature_request.yml',
+             '.github/ISSUE_TEMPLATE/config.yml','.github/pull_request_template.md')) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+              throw "Missing $file"
+            }
+          }
+      - name: Fresh Windows installation and offline smoke tests
+        shell: cmd
+        run: call CHECK.cmd
+      - name: Check portable stdio, all permission profiles and 4 GiB synthetic transfers
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'AgentEzh\TelegramMCP'
+          $python = (Get-Item "$base\runtimes\*\python.exe").FullName
+          $app = (Get-ChildItem "$base\versions" -Directory).FullName
+          if (!$python -or !$app) { throw 'Missing Windows install' }
+          & $python -E -s -B -X utf8 "$app\verify_mcp.py" --all-permissions
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python -E -s -B -X utf8 "$app\scripts\check_large_transfers.py" boundary
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python -E -s -B -X utf8 "$app\scripts\check_large_transfers.py" maximum
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: A second setup keeps the paths
+        shell: cmd
+        run: call PATHS.cmd > nul
