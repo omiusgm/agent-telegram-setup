@@ -29,7 +29,8 @@ async def verify(live=False, selection=None, label="read-only"):
             env.pop("AGENT_TELEGRAM_ACCESS", None)
             from telegram_setup import platform_io as host
             if host.WINDOWS:
-                host.ensure_private_root(Path(temporary))
+                temporary = str(host.make_directory(Path(temporary) / "synthetic"))
+                env["AGENT_TELEGRAM_HOME"] = temporary
             path = Path(temporary) / "permissions.json"
             with os.fdopen(host.secure_open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as data:
                 data.write(json.dumps(selection).encode())

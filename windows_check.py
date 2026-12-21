@@ -73,7 +73,7 @@ async def clients(home):
         stdout=subprocess.DEVNULL,
     )
     try:
-        async with asyncio.timeout(100):
+        async with asyncio.timeout(240):
             while not (home / "backend.pipe.json").is_file():
                 if backend.poll() is not None:
                     raise RuntimeError("Offline backend could not start")

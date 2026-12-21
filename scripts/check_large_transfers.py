@@ -117,6 +117,9 @@ if __name__=='__main__':
             await check_upstream(root)
 
     with tempfile.TemporaryDirectory(prefix='telegram-offline-') as folder:
+        if os.name == "nt":
+            from telegram_setup.platform_io import make_directory
+            folder = make_directory(Path(folder) / "large-check")
         if mode=='boundary':
             asyncio.run(run_boundary(Path(folder)))
         else:

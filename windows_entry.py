@@ -65,6 +65,11 @@ if __name__ == "__main__":
         rc = main()
     except Exception as error:
         print("Could not complete this step.", type(error).__name__, file=sys.stderr)
+        if sys.argv[1] == "check":
+            import traceback
+            trace = traceback.extract_tb(error.__traceback__)
+            print("Offline check failed in", trace[-1].name, trace[-1].lineno,
+                  "error", getattr(error,"winerror",None), file=sys.stderr)
         if sys.argv[1] == "dot" and isinstance(error, (ValueError, RuntimeError)):
             print(
                 "Проверьте выбор прав в START.cmd, ID чатов, срок и существующий профиль Dot.",

@@ -2,7 +2,7 @@
   "LICENSE": "d224d7967786346e246737ff0a178d9e21b798b1185afd8a547bb8891fb74f06",
   "gateway_server.py": "841f87c1bcee33d79dc68a131d1ba49bfbe5db8cdf436dcd8a71712d82576a95",
   "mcp_client.py": "35c30540e445005ec9845d22d8c9542442764f3c41150068df59119bc406c54a",
-  "scripts/check_large_transfers.py": "260317a8d4a941b3bdd5a3ba3af85ff7447abdcb339d76fb3a8d7a9932210278",
+  "scripts/check_large_transfers.py": "9d9a7e2ca327b238afcb38ec123170ed6bf7998153b2a7778f21a2c1dbd3f4ea",
   "server.py": "ad1c5e89686ceb08eb6520be7860077b4659c6c62203d5f72fd92c958ab8ab0f",
   "setup_web.py": "00dd19b5882c4219f3c9aa53518eaebadc8099933ad2b83bb76a55e0ed3e4836",
   "telegram_setup/__init__.py": "624a27256a34d51b20e21e500dc6950c1d2a3473c6ca54cdea48aa4452505eec",
@@ -56,7 +56,7 @@
   "telegram_setup/personal.py": "f191f63e701cffc27fe560044fb0e4da434b7ce9bc9e3e790000f435bf14a18a",
   "telegram_setup/photo_gateway.py": "964f965a1b03a9ed6751d5231480ea46dee995fa8322efa5c74495985512f62d",
   "telegram_setup/photos.py": "9cd46c96efc696e70240fce101688ff2f7a057cf79b9a5eb542c9513e383863b",
-  "telegram_setup/platform_io.py": "7a46203c2ee2b88c03684e870f5b18776bd3066b1dc565a8b9553e0a52902e26",
+  "telegram_setup/platform_io.py": "d1238881d9f05d19076b7c60302033d9e026020aee2c362f1a0b6826c2f81b13",
   "telegram_setup/poll_backend.py": "7f1b0b8dee1858673b7f97245734bb5423ade7bdfd378867c825817ce3262884",
   "telegram_setup/poll_common.py": "f6debb19e75fa075f26217a387db7b49154ca61a7bb0369a5c3389f0b44f246e",
   "telegram_setup/poll_gateway.py": "d37a5bcd6d9d2b8ac9568d8fe4082d89177560eab34e52ccd07826131c977b62",
@@ -91,8 +91,8 @@
   "telegram_setup/windows_runtime.py": "8b31103aec51c6bef30c8dd86da4c8fa2ce1a74ebb8ce8bafb3ff1e9166b017d",
   "tests/offline_server.py": "a4d64602c4f18910250c296f94b547a221afa6580729b993be924e065955db9d",
   "tests/offline_shared.py": "fad5b900b84b035bdeb706fb591c598a530b98d4050a5b2723b688ebaf1b07ff",
-  "verify_mcp.py": "f7afe6b53be9db5f8e5dc386f1a9ca975a2e0b05b9113780e878279f8f9eef1d",
+  "verify_mcp.py": "3dfcccceb1ddd26c6124686dcd3c028577699710cf3403d46110ec7f74cbf2d3",
   "windows/dependencies.json": "6a19cfbb0982af1e9d2af72da28216798fb6ca08c6a5f691f455383b4fe20761",
-  "windows_check.py": "d005e2093e54c9ba954426060e6d9d418b949a4a1ed021e9d1794769df577d2b",
-  "windows_entry.py": "e043b837a870aadc02c23714f18d175ebebfbc808f0619b0861202ea9d875f81"
+  "windows_check.py": "2e6953f904ca43591a368df4e0c976d8eb54e2f6a19e909ac356bb7e24fb4a79",
+  "windows_entry.py": "e87589ea5bdb52cfd28e53819186804c80907d532b9d1a823c3cb97c4b55c366"
 }

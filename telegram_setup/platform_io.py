@@ -76,9 +76,16 @@ if WINDOWS:
         return acl
 
     def attributes(*, directory=False):
+        """Use the account SID even if the process default owner is Administrators."""
+        sid = win32security.ConvertSidToStringSid(user_sid())
+        flags = "OICI" if directory else ""
+        # An explicit owner and a protected, inheritable DACL for the user and SYSTEM.
+        sddl = f"O:{sid}D:P(A;{flags};FA;;;{sid})(A;{flags};FA;;;SY)"
         attrs = pywintypes.SECURITY_ATTRIBUTES()
         attrs.bInheritHandle = False
-        attrs.SECURITY_DESCRIPTOR.SetSecurityDescriptorDacl(1, user_acl(directory=directory), 0)
+        attrs.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+            sddl, win32security.SDDL_REVISION_1
+        )
         return attrs
 
     def verify_acl(handle):
